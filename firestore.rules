@@ -1,0 +1,206 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    match /companies/{companyId} {
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasAll(['name', 'ownerUid', 'createdAt']);
+      allow read: if signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyId == companyId;
+      allow update, delete: if false;
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function canUsePlace(locationId) {
+      return userData().role == 'owner' || locationId in userData().locationIds;
+    }
+
+    match /locations/{locationId} {
+      allow read: if signedIn()
+        && resource.data.companyId == userData().companyId
+        && canUsePlace(locationId);
+      allow create: if signedIn()
+        && userData().role == 'owner'
+        && request.resource.data.companyId == userData().companyId
+        && request.resource.data.type in ['warehouse', 'booth', 'truck']
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.keys().hasAll(['companyId', 'name', 'type', 'createdAt'])
+        && pointOk(request.resource.data);
+      allow update: if signedIn()
+        && userData().role == 'owner'
+        && resource.data.companyId == userData().companyId
+        && request.resource.data.companyId == resource.data.companyId
+        && request.resource.data.type in ['warehouse', 'booth', 'truck']
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && pointOk(request.resource.data);
+      allow delete: if signedIn()
+        && userData().role == 'owner'
+        && resource.data.companyId == userData().companyId;
+    }
+
+    function pointOk(data) {
+      return (
+        data.latitude is number
+        && data.longitude is number
+        && data.latitude >= -90
+        && data.latitude <= 90
+        && data.longitude >= -180
+        && data.longitude <= 180
+      ) || !data.keys().hasAny(['latitude', 'longitude']);
+    }
+
+    function validRange(data) {
+      return data.confirmedRange.tempMin is number
+        && data.confirmedRange.tempMax is number
+        && data.confirmedRange.humidityMin is number
+        && data.confirmedRange.humidityMax is number
+        && data.confirmedRange.tempMin < data.confirmedRange.tempMax
+        && data.confirmedRange.humidityMin < data.confirmedRange.humidityMax
+        && data.confirmedRange.humidityMin >= 0
+        && data.confirmedRange.humidityMax <= 100;
+    }
+
+    match /storageRecords/{recordId} {
+      allow read: if signedIn()
+        && resource.data.companyId == userData().companyId
+        && canUsePlace(resource.data.locationId);
+      allow create: if signedIn()
+        && userData().role == 'owner'
+        && request.resource.data.companyId == userData().companyId
+        && request.resource.data.foodKey is string
+        && request.resource.data.foodKey.size() > 0
+        && request.resource.data.quantity is number
+        && request.resource.data.quantity > 0
+        && validRange(request.resource.data)
+        && get(/databases/$(database)/documents/locations/$(request.resource.data.locationId)).data.companyId == userData().companyId;
+      allow update: if signedIn()
+        && userData().role == 'owner'
+        && resource.data.companyId == userData().companyId
+        && request.resource.data.companyId == resource.data.companyId
+        && request.resource.data.locationId == resource.data.locationId
+        && request.resource.data.quantity is number
+        && request.resource.data.quantity > 0
+        && validRange(request.resource.data);
+      allow delete: if signedIn()
+        && userData().role == 'owner'
+        && resource.data.companyId == userData().companyId;
+    }
+
+    match /readings/{readingId} {
+      allow read: if signedIn()
+        && resource.data.companyId == userData().companyId
+        && canUsePlace(resource.data.locationId);
+      allow create: if signedIn()
+        && request.resource.data.companyId == userData().companyId
+        && request.resource.data.temperature is number
+        && request.resource.data.humidity is number
+        && request.resource.data.light is number
+        && request.resource.data.light >= 0
+        && request.resource.data.outcome in ['ok', 'minor', 'critical', 'no-food']
+        && request.resource.data.source == 'practice'
+        && request.resource.data.keys().hasAll([
+          'companyId', 'locationId', 'temperature', 'humidity', 'light', 'outcome', 'source', 'createdAt'
+        ])
+        && canUsePlace(request.resource.data.locationId)
+        && get(/databases/$(database)/documents/locations/$(request.resource.data.locationId)).data.companyId == userData().companyId;
+      allow update, delete: if false;
+    }
+
+    function rangeFields(data) {
+      return data.tempMin is number
+        && data.tempMax is number
+        && data.humidityMin is number
+        && data.humidityMax is number
+        && data.tempMin < data.tempMax
+        && data.humidityMin < data.humidityMax
+        && data.humidityMin >= 0
+        && data.humidityMax <= 100;
+    }
+
+    match /foodTypes/{typeId} {
+      allow read: if signedIn()
+        && resource.data.companyId == userData().companyId;
+      allow create: if signedIn()
+        && userData().role == 'owner'
+        && request.resource.data.companyId == userData().companyId
+        && request.resource.data.key is string
+        && request.resource.data.key.matches('^[a-z0-9-]{1,40}$')
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && rangeFields(request.resource.data.ideal)
+        && rangeFields(request.resource.data.safe)
+        && request.resource.data.keys().hasAll(['companyId', 'key', 'name', 'ideal', 'safe', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    match /alerts/{alertId} {
+      allow read: if signedIn()
+        && resource.data.companyId == userData().companyId
+        && canUsePlace(resource.data.locationId);
+      allow create: if false;
+      allow update: if signedIn()
+        && userData().role == 'owner'
+        && resource.data.companyId == userData().companyId
+        && resource.data.status == 'new'
+        && request.resource.data.status == 'closed'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && (
+        request.auth.uid == userId
+        || (userData().role == 'owner' && resource.data.companyId == userData().companyId)
+      );
+      allow create: if signedIn() && (
+        (
+          request.auth.uid == userId
+          && request.resource.data.role == 'owner'
+          && request.resource.data.keys().hasAll(['companyId', 'companyName', 'role', 'name', 'email'])
+          && get(/databases/$(database)/documents/companies/$(request.resource.data.companyId)).data.ownerUid == request.auth.uid
+        )
+        || (
+          userData().role == 'owner'
+          && request.auth.uid != userId
+          && request.resource.data.role in ['warehouseStaff', 'driver']
+          && request.resource.data.companyId == userData().companyId
+          && request.resource.data.keys().hasOnly(['companyId', 'companyName', 'role', 'name', 'email', 'locationIds'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.email is string
+          && request.resource.data.locationIds is list
+          && request.resource.data.locationIds.size() > 0
+          && request.resource.data.locationIds.size() <= 10
+          && (request.resource.data.role != 'driver' || request.resource.data.locationIds.size() == 1)
+        )
+      );
+      allow update: if signedIn()
+        && userData().role == 'owner'
+        && resource.data.companyId == userData().companyId
+        && resource.data.role in ['warehouseStaff', 'driver']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['locationIds'])
+        && request.resource.data.locationIds is list
+        && request.resource.data.locationIds.size() > 0
+        && request.resource.data.locationIds.size() <= 10
+        && (resource.data.role != 'driver' || request.resource.data.locationIds.size() == 1);
+      allow delete: if signedIn()
+        && userData().role == 'owner'
+        && resource.data.companyId == userData().companyId
+        && resource.data.role in ['warehouseStaff', 'driver']
+        && request.auth.uid != userId;
+    }
+  }
+}
