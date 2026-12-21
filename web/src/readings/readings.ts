@@ -1,22 +1,8 @@
-import {
-  addDoc,
-  collection,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-  type QueryDocumentSnapshot,
-  type Unsubscribe,
-} from 'firebase/firestore'
-import { seesEveryPlace, type Viewer } from '../auth/viewer'
-import type { LocationRecord } from '../locations/locations'
 import { judgeFoods, type FoodCheck, type Severity } from '../alerts/severity'
-import { db } from '../lib/firebase'
+import { seesEveryPlace, type Viewer } from '../auth/viewer'
+import { listStorage } from '../food/storage'
+import type { LocationRecord } from '../locations/locations'
+import { dbMessage, deviceClient, schemaMode, supabase } from '../lib/supabase'
 
 export type ReadingOutcome = Severity | 'no-food'
 
@@ -64,116 +50,129 @@ export type AlertRecord = {
   savedAt: number
 }
 
-function friendlyError(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : ''
-  if (code === 'permission-denied') {
-    return 'You are not allowed to save this reading.'
-  }
-  if (code === 'unavailable' || code === 'auth/network-request-failed') {
-    return 'Cannot reach the practice database. Start it, then try again.'
-  }
-  return 'Something went wrong. Please try again.'
+type DeviceRow = { id: string; location_id: string | null }
+type ReadingRow = {
+  id: number | string
+  device_id: string
+  recorded_at: string
+  temperature: number | null
+  humidity: number | null
+  light_lux: number | null
+  battery_pct: number | null
+  latitude: number | null
+  longitude: number | null
 }
 
-function savedAt(value: unknown): number {
-  if (value && typeof value === 'object' && 'toMillis' in value) {
-    const millis = (value as { toMillis: () => number }).toMillis()
-    return typeof millis === 'number' ? millis : 0
+const DEVICE_PASSWORDS = 'coldsense-device-passwords'
+
+function friendlyError(error: unknown): string {
+  const message = dbMessage(error, '')
+  const lower = message.toLowerCase()
+  if (lower.includes('not a device') || lower.includes('row-level') || lower.includes('permission')) {
+    return 'You are not allowed to save this reading.'
   }
-  return 0
+  if (lower.includes('network') || lower.includes('failed to fetch')) {
+    return 'Cannot reach the database. Check the connection, then try again.'
+  }
+  return message || 'Something went wrong. Please try again.'
 }
 
 function isOutcome(value: unknown): value is ReadingOutcome {
   return value === 'ok' || value === 'minor' || value === 'critical' || value === 'no-food'
 }
 
-async function companyDocs(
-  collectionName: string,
-  companyId: string,
-  viewer?: Viewer,
-): Promise<QueryDocumentSnapshot[]> {
-  if (!seesEveryPlace(viewer)) {
-    const ids = viewer?.locationIds ?? []
-    if (ids.length === 0) {
-      return []
+async function visibleDevices(companyId: string, viewer?: Viewer): Promise<DeviceRow[]> {
+  let locationIds = viewer?.locationIds ?? []
+  if (seesEveryPlace(viewer)) {
+    const places = await supabase.from('locations').select('id').eq('owner_id', companyId)
+    locationIds = (places.data ?? []).map((row) => String(row.id))
+  }
+  if (locationIds.length === 0) {
+    return []
+  }
+  const { data, error } = await supabase.from('devices').select('id, location_id').in('location_id', locationIds)
+  if (error) {
+    throw error
+  }
+  return (data ?? []) as DeviceRow[]
+}
+
+async function checksFor(companyId: string, viewer?: Viewer): Promise<Map<string, FoodCheck[]>> {
+  const records = await listStorage(companyId, viewer)
+  const mode = await schemaMode()
+  const table = mode === 'items' ? 'item_types' : 'food_types'
+  const ids = [...new Set(records.map((record) => record.foodKey).filter(Boolean))]
+  const limits = new Map<string, { tempMin: number; tempMax: number; humidityMin: number; humidityMax: number }>()
+  if (ids.length > 0) {
+    const { data } = await supabase
+      .from(table)
+      .select('id, name, limit_temp_min, limit_temp_max, limit_humidity_min, limit_humidity_max')
+      .in('id', ids)
+    for (const row of data ?? []) {
+      limits.set(String(row.id), {
+        tempMin: Number(row.limit_temp_min),
+        tempMax: Number(row.limit_temp_max),
+        humidityMin: Number(row.limit_humidity_min),
+        humidityMax: Number(row.limit_humidity_max),
+      })
     }
-    const groups = await Promise.all(
-      ids.map((locationId) =>
-        getDocs(
-          query(
-            collection(db, collectionName),
-            where('companyId', '==', companyId),
-            where('locationId', '==', locationId),
-          ),
-        ),
-      ),
-    )
-    return groups.flatMap((snap) => snap.docs)
   }
-  const snap = await getDocs(
-    query(collection(db, collectionName), where('companyId', '==', companyId)),
-  )
-  return snap.docs
+  const byPlace = new Map<string, FoodCheck[]>()
+  for (const record of records) {
+    const safe = limits.get(record.foodKey) ?? record.confirmedRange
+    const list = byPlace.get(record.locationId) ?? []
+    list.push({
+      foodKey: record.foodKey,
+      foodName: record.foodKey,
+      confirmed: record.confirmedRange,
+      safe,
+    })
+    byPlace.set(record.locationId, list)
+  }
+  return byPlace
 }
 
-async function readingDocs(companyId: string, viewer?: Viewer): Promise<QueryDocumentSnapshot[]> {
-  if (!seesEveryPlace(viewer)) {
-    const ids = viewer?.locationIds ?? []
-    if (ids.length === 0) {
-      return []
-    }
-    const groups = await Promise.all(
-      ids.map((locationId) =>
-        getDocs(
-          query(
-            collection(db, 'readings'),
-            where('companyId', '==', companyId),
-            where('locationId', '==', locationId),
-            orderBy('createdAt', 'desc'),
-            limit(300),
-          ),
-        ),
-      ),
-    )
-    return groups.flatMap((snap) => snap.docs)
+function outcomeFor(locationId: string, temperature: number, humidity: number, foods: Map<string, FoodCheck[]>): ReadingOutcome {
+  const list = foods.get(locationId) ?? []
+  if (list.length === 0) {
+    return 'no-food'
   }
-  const snap = await getDocs(
-    query(
-      collection(db, 'readings'),
-      where('companyId', '==', companyId),
-      orderBy('createdAt', 'desc'),
-      limit(300),
-    ),
-  )
-  return snap.docs
-}
-
-function readReading(item: QueryDocumentSnapshot): ReadingRecord {
-  const data = item.data()
-  const outcome = data.outcome
-  const source: ReadingSource = data.source === 'device' ? 'device' : 'practice'
-  return {
-    id: item.id,
-    locationId: String(data.locationId ?? ''),
-    temperature: Number(data.temperature),
-    humidity: Number(data.humidity),
-    light: Number(data.light),
-    outcome: isOutcome(outcome) ? outcome : 'ok',
-    source,
-    savedAt: savedAt(data.createdAt),
-  }
-}
-
-function byNewest(rows: ReadingRecord[]): ReadingRecord[] {
-  return [...rows].sort((a, b) => b.savedAt - a.savedAt)
+  return judgeFoods({ temperature, humidity }, list).severity
 }
 
 export async function listReadings(companyId: string, viewer?: Viewer): Promise<ReadingRecord[]> {
-  const docs = await readingDocs(companyId, viewer)
-  return byNewest(docs.map(readReading))
+  const devices = await visibleDevices(companyId, viewer)
+  if (devices.length === 0) {
+    return []
+  }
+  const placeByDevice = new Map(devices.map((device) => [device.id, device.location_id ?? '']))
+  const foods = await checksFor(companyId, viewer)
+  const { data, error } = await supabase
+    .from('sensor_readings')
+    .select('id, device_id, recorded_at, temperature, humidity, light_lux, battery_pct')
+    .in('device_id', devices.map((device) => device.id))
+    .order('recorded_at', { ascending: false })
+    .limit(300)
+  if (error) {
+    throw error
+  }
+  return ((data ?? []) as ReadingRow[]).flatMap((row) => {
+    const locationId = placeByDevice.get(row.device_id) ?? ''
+    if (!locationId || row.temperature === null || row.humidity === null) {
+      return []
+    }
+    const savedAt = Date.parse(row.recorded_at) || 0
+    return [{
+      id: String(row.id),
+      locationId,
+      temperature: Number(row.temperature),
+      humidity: Number(row.humidity),
+      light: Number(row.light_lux ?? 0),
+      outcome: outcomeFor(locationId, Number(row.temperature), Number(row.humidity), foods),
+      source: row.battery_pct === null || row.battery_pct === undefined ? 'practice' : 'device',
+      savedAt,
+    }]
+  })
 }
 
 export function watchReadings(
@@ -181,46 +180,27 @@ export function watchReadings(
   viewer: Viewer | undefined,
   onData: (rows: ReadingRecord[]) => void,
   onError: () => void,
-): Unsubscribe {
-  if (!seesEveryPlace(viewer)) {
-    const ids = viewer?.locationIds ?? []
-    if (ids.length === 0) {
-      onData([])
-      return () => undefined
-    }
-    const buckets = new Map<string, ReadingRecord[]>()
-    const stops = ids.map((locationId) =>
-      onSnapshot(
-        query(
-          collection(db, 'readings'),
-          where('companyId', '==', companyId),
-          where('locationId', '==', locationId),
-          orderBy('createdAt', 'desc'),
-          limit(300),
-        ),
-        (snap) => {
-          buckets.set(locationId, snap.docs.map(readReading))
-          onData(byNewest([...buckets.values()].flat()).slice(0, 300))
-        },
-        () => onError(),
-      ),
-    )
-    return () => {
-      for (const stop of stops) {
-        stop()
-      }
-    }
+): () => void {
+  let stop = false
+  const run = () => {
+    void listReadings(companyId, viewer)
+      .then((rows) => {
+        if (!stop) {
+          onData(rows)
+        }
+      })
+      .catch(() => {
+        if (!stop) {
+          onError()
+        }
+      })
   }
-  return onSnapshot(
-    query(
-      collection(db, 'readings'),
-      where('companyId', '==', companyId),
-      orderBy('createdAt', 'desc'),
-      limit(300),
-    ),
-    (snap) => onData(byNewest(snap.docs.map(readReading))),
-    () => onError(),
-  )
+  run()
+  const timer = setInterval(run, 8000)
+  return () => {
+    stop = true
+    clearInterval(timer)
+  }
 }
 
 export function latestReading(readings: ReadingRecord[], locationId: string): ReadingRecord | null {
@@ -251,35 +231,138 @@ export function shownReading(place: LocationRecord, readings: ReadingRecord[]): 
 }
 
 export async function listAlerts(companyId: string, viewer?: Viewer): Promise<AlertRecord[]> {
-  const docs = await companyDocs('alerts', companyId, viewer)
-  return docs
-    .map((item) => {
-      const data = item.data()
-      const severity: 'minor' | 'critical' = data.severity === 'critical' ? 'critical' : 'minor'
-      return {
-        id: item.id,
-        locationId: String(data.locationId ?? ''),
-        foodKey: String(data.foodKey ?? ''),
-        severity,
-        message: String(data.message ?? ''),
-        action: String(data.action ?? ''),
-        shelfLife: String(data.shelfLife ?? ''),
-        status: data.status === 'closed' ? ('closed' as const) : ('new' as const),
-        temperature: Number(data.temperature),
-        humidity: Number(data.humidity),
-        savedAt: savedAt(data.createdAt),
-      }
-    })
-    .sort((a, b) => b.savedAt - a.savedAt)
+  const devices = await visibleDevices(companyId, viewer)
+  if (devices.length === 0) {
+    return []
+  }
+  const placeByDevice = new Map(devices.map((device) => [device.id, device.location_id ?? '']))
+  const records = await listStorage(companyId, viewer)
+  const foodByPlace = new Map<string, string>()
+  for (const record of records) {
+    if (!foodByPlace.has(record.locationId)) {
+      foodByPlace.set(record.locationId, record.foodKey)
+    }
+  }
+  const { data, error } = await supabase
+    .from('alerts')
+    .select(
+      'id, device_id, location_id, severity, message, corrective_suggestion, shelf_life_estimate, status, created_at, reading_id, sensor_readings(temperature, humidity)',
+    )
+    .in('device_id', devices.map((device) => device.id))
+    .order('created_at', { ascending: false })
+    .limit(200)
+  if (error) {
+    throw error
+  }
+  return (data ?? []).flatMap((row) => {
+    const locationId = String(row.location_id ?? placeByDevice.get(String(row.device_id)) ?? '')
+    if (!locationId) {
+      return []
+    }
+    const severity: 'minor' | 'critical' =
+      String(row.severity).toLowerCase() === 'critical' ? 'critical' : 'minor'
+    const reading = Array.isArray(row.sensor_readings)
+      ? row.sensor_readings[0]
+      : row.sensor_readings
+    const readingRow =
+      reading && typeof reading === 'object'
+        ? (reading as { temperature?: number | null; humidity?: number | null })
+        : null
+    return [{
+      id: String(row.id),
+      locationId,
+      foodKey: foodByPlace.get(locationId) ?? '',
+      severity,
+      message: String(row.message ?? ''),
+      action: String(row.corrective_suggestion ?? ''),
+      shelfLife: String(row.shelf_life_estimate ?? ''),
+      status: row.status === 'resolved' ? ('closed' as const) : ('new' as const),
+      temperature: Number(readingRow?.temperature ?? 0),
+      humidity: Number(readingRow?.humidity ?? 0),
+      savedAt: Date.parse(String(row.created_at)) || 0,
+    }]
+  })
 }
 
-export async function closeAlert(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+type SavedDevice = { deviceId: string; password: string }
+
+function readSaved(locationId: string): SavedDevice | null {
   try {
-    await updateDoc(doc(db, 'alerts', id), { status: 'closed' })
-    return { ok: true }
+    const all = JSON.parse(sessionStorage.getItem(DEVICE_PASSWORDS) ?? '{}') as Record<string, SavedDevice>
+    const saved = all[locationId]
+    if (saved?.deviceId && saved.password) {
+      return saved
+    }
   } catch {
-    return { ok: false, error: 'Could not close this alert.' }
+    return null
   }
+  return null
+}
+
+function writeSaved(locationId: string, saved: SavedDevice) {
+  const all = JSON.parse(sessionStorage.getItem(DEVICE_PASSWORDS) ?? '{}') as Record<string, SavedDevice>
+  all[locationId] = saved
+  sessionStorage.setItem(DEVICE_PASSWORDS, JSON.stringify(all))
+}
+
+async function accountCall(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const { data, error } = await supabase.functions.invoke('manage-account', { body })
+  if (error) {
+    let detail = dbMessage(error, 'Could not prepare the place device.')
+    const context = (error as { context?: unknown }).context
+    if (context instanceof Response) {
+      const text = await context.text().catch(() => '')
+      if (text) {
+        try {
+          const parsed = JSON.parse(text) as { error?: string }
+          detail = parsed.error || text
+        } catch {
+          detail = text
+        }
+      }
+    }
+    throw new Error(detail)
+  }
+  const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+  if (typeof payload.error === 'string' && payload.error) {
+    throw new Error(payload.error)
+  }
+  return payload
+}
+
+async function deviceFor(locationId: string, placeName: string): Promise<SavedDevice> {
+  const listed = await supabase.from('devices').select('id').eq('location_id', locationId).order('id')
+  if (listed.error) {
+    throw listed.error
+  }
+  const rows = listed.data ?? []
+  const preferred = rows.find((row) => String(row.id).startsWith('cs')) ?? rows[0] ?? null
+  const saved = readSaved(locationId)
+  if (saved && preferred && saved.deviceId === preferred.id) {
+    return saved
+  }
+  if (preferred) {
+    const reset = await accountCall({ action: 'reset_device_password', device_id: preferred.id })
+    const next = { deviceId: String(preferred.id), password: String(reset.password ?? '') }
+    if (!next.password) {
+      throw new Error('Could not prepare the place device.')
+    }
+    writeSaved(locationId, next)
+    return next
+  }
+  const deviceId = `cs${locationId.replace(/-/g, '').slice(0, 12)}`
+  const created = await accountCall({
+    action: 'register_device',
+    device_id: deviceId,
+    name: placeName || deviceId,
+    location_id: locationId,
+  })
+  const next = { deviceId: String(created.device_id ?? deviceId), password: String(created.password ?? '') }
+  if (!next.password) {
+    throw new Error('Could not prepare the place device.')
+  }
+  writeSaved(locationId, next)
+  return next
 }
 
 export async function sendPracticeReading(input: {
@@ -303,24 +386,48 @@ export async function sendPracticeReading(input: {
     return { ok: false, error: 'Light must be zero or more. It is saved, but it does not create an alert.' }
   }
 
-  const reading = { temperature: input.temperature, humidity: input.humidity }
-  const chosen = input.foods.length === 0 ? null : judgeFoods(reading, input.foods)
-  const outcome: ReadingOutcome = chosen ? chosen.severity : 'no-food'
+  const outcome: ReadingOutcome = input.foods.length === 0 ? 'no-food' : judgeFoods(
+    { temperature: input.temperature, humidity: input.humidity },
+    input.foods,
+  ).severity
 
   try {
-    await addDoc(collection(db, 'readings'), {
-      companyId: input.companyId,
-      locationId: input.locationId,
+    const device = await deviceFor(input.locationId, input.placeName)
+    const client = deviceClient()
+    const signed = await client.auth.signInWithPassword({
+      email: `${device.deviceId}@devices.coldsense.app`,
+      password: device.password,
+    })
+    if (signed.error) {
+      return { ok: false, error: 'Could not use the place device.' }
+    }
+    const alarmLevel = outcome === 'critical' ? 2 : outcome === 'minor' ? 1 : 0
+    const row: Record<string, unknown> = {
       temperature: input.temperature,
       humidity: input.humidity,
-      light: input.light,
-      outcome,
-      source: 'practice',
-      ...(Number.isFinite(input.latitude) && Number.isFinite(input.longitude)
-        ? { latitude: input.latitude, longitude: input.longitude }
-        : {}),
-      createdAt: serverTimestamp(),
-    })
+      light_lux: input.light,
+      alarm_level: alarmLevel,
+      recorded_at: new Date().toISOString(),
+    }
+    if (Number.isFinite(input.latitude) && Number.isFinite(input.longitude)) {
+      row.lat = input.latitude
+      row.lng = input.longitude
+    }
+    const saved = await client.rpc('device_ingest', { rows: [row] })
+    if (
+      !saved.error &&
+      Number.isFinite(input.latitude) &&
+      Number.isFinite(input.longitude)
+    ) {
+      await client.rpc('device_push_location', {
+        p_lat: input.latitude,
+        p_lng: input.longitude,
+      })
+    }
+    await client.auth.signOut()
+    if (saved.error) {
+      return { ok: false, error: friendlyError(saved.error) }
+    }
     return { ok: true, outcome }
   } catch (error) {
     return { ok: false, error: friendlyError(error) }

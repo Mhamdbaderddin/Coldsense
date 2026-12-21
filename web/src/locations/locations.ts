@@ -1,19 +1,5 @@
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-  type Unsubscribe,
-} from 'firebase/firestore'
 import { seesEveryPlace, type Viewer } from '../auth/viewer'
-import { db } from '../lib/firebase'
+import { dbMessage, supabase } from '../lib/supabase'
 
 export type LocationType = 'warehouse' | 'booth' | 'truck'
 
@@ -42,43 +28,110 @@ function coordinate(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function millis(value: unknown): number | null {
-  if (value && typeof value === 'object' && 'toMillis' in value) {
-    const next = (value as { toMillis: () => number }).toMillis()
-    return typeof next === 'number' ? next : null
+function readLocation(row: Record<string, unknown>): LocationRecord {
+  const type = String(row.type ?? '')
+  return {
+    id: String(row.id ?? ''),
+    name: String(row.name ?? ''),
+    type: isLocationType(type) ? type : 'warehouse',
+    latitude: coordinate(row.latitude),
+    longitude: coordinate(row.longitude),
+    area: '',
+    latestTemperature: null,
+    latestHumidity: null,
+    latestLight: null,
+    latestOutcome: null,
+    latestSource: null,
+    latestAt: null,
   }
-  return null
 }
 
 function friendlyError(error: unknown): string {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : ''
-  if (code === 'permission-denied') {
+  const message = dbMessage(error, '')
+  const lower = message.toLowerCase()
+  if (lower.includes('row-level') || lower.includes('permission') || lower.includes('not allowed')) {
     return 'You are not allowed to change this place.'
   }
-  if (code === 'unavailable' || code === 'auth/network-request-failed') {
-    return 'Cannot reach the practice database. Start it, then try again.'
+  if (lower.includes('network') || lower.includes('failed to fetch')) {
+    return 'Cannot reach the database. Check the connection, then try again.'
   }
-  return 'Something went wrong. Please try again.'
+  return message || 'Something went wrong. Please try again.'
 }
 
-function readLocation(id: string, data: Record<string, unknown>): LocationRecord {
-  const type = String(data.type ?? '')
-  return {
-    id,
-    name: String(data.name ?? ''),
-    type: isLocationType(type) ? type : 'warehouse',
-    latitude: coordinate(data.latitude),
-    longitude: coordinate(data.longitude),
-    area: typeof data.area === 'string' ? data.area : '',
-    latestTemperature: coordinate(data.latestTemperature),
-    latestHumidity: coordinate(data.latestHumidity),
-    latestLight: coordinate(data.latestLight),
-    latestOutcome: typeof data.latestOutcome === 'string' ? data.latestOutcome : null,
-    latestSource: typeof data.latestSource === 'string' ? data.latestSource : null,
-    latestAt: millis(data.latestAt),
+async function withLivePositions(places: LocationRecord[]): Promise<LocationRecord[]> {
+  if (places.length === 0) {
+    return places
+  }
+  try {
+    const { data: devices, error: deviceError } = await supabase
+      .from('devices')
+      .select('id, location_id')
+      .in(
+        'location_id',
+        places.map((place) => place.id),
+      )
+    if (deviceError) {
+      return places
+    }
+    const deviceRows = devices ?? []
+    if (deviceRows.length === 0) {
+      return places
+    }
+    const { data: liveRows, error: liveError } = await supabase
+      .from('device_live')
+      .select('device_id, latitude, longitude, temperature, humidity, updated_at')
+      .in(
+        'device_id',
+        deviceRows.map((row) => String(row.id)),
+      )
+    if (liveError) {
+      return places
+    }
+    type LiveRow = {
+      device_id: string
+      latitude: number | null
+      longitude: number | null
+      temperature: number | null
+      humidity: number | null
+      updated_at: string
+    }
+    const liveByDevice = new Map(
+      ((liveRows ?? []) as LiveRow[]).map((row) => [String(row.device_id), row] as const),
+    )
+    const liveByPlace = new Map<string, LiveRow>()
+    for (const device of deviceRows) {
+      const live = liveByDevice.get(String(device.id))
+      if (!live) {
+        continue
+      }
+      const placeId = String(device.location_id ?? '')
+      const current = liveByPlace.get(placeId)
+      if (!current || Date.parse(String(live.updated_at)) >= Date.parse(String(current.updated_at))) {
+        liveByPlace.set(placeId, live)
+      }
+    }
+    return places.map((place) => {
+      const live = liveByPlace.get(place.id)
+      if (!live) {
+        return place
+      }
+      const latitude = coordinate(live.latitude)
+      const longitude = coordinate(live.longitude)
+      return {
+        ...place,
+        latitude: latitude ?? place.latitude,
+        longitude: longitude ?? place.longitude,
+        latestTemperature: Number.isFinite(Number(live.temperature))
+          ? Number(live.temperature)
+          : place.latestTemperature,
+        latestHumidity: Number.isFinite(Number(live.humidity))
+          ? Number(live.humidity)
+          : place.latestHumidity,
+        latestAt: Date.parse(String(live.updated_at)) || place.latestAt,
+      }
+    })
+  } catch {
+    return places
   }
 }
 
@@ -88,27 +141,26 @@ export async function listLocations(companyId: string, viewer?: Viewer): Promise
     if (ids.length === 0) {
       return []
     }
-    const snaps = await Promise.all(ids.map((id) => getDoc(doc(db, 'locations', id))))
-    const rows = snaps.flatMap((item) => {
-      if (!item.exists()) {
-        return []
-      }
-      const data = item.data()
-      if (data.companyId !== companyId) {
-        return []
-      }
-      return [readLocation(item.id, data)]
-    })
-    rows.sort((a, b) => a.name.localeCompare(b.name))
-    return rows
+    const { data, error } = await supabase.from('locations').select('id, name, type, latitude, longitude').in('id', ids)
+    if (error) {
+      throw error
+    }
+    const places = (data ?? [])
+      .map((row) => readLocation(row))
+      .filter((place) => place.id)
+      .sort((a, b) => a.name.localeCompare(b.name))
+    return withLivePositions(places)
   }
 
-  const snap = await getDocs(
-    query(collection(db, 'locations'), where('companyId', '==', companyId)),
-  )
-  const rows = snap.docs.map((item) => readLocation(item.id, item.data()))
-  rows.sort((a, b) => a.name.localeCompare(b.name))
-  return rows
+  const { data, error } = await supabase
+    .from('locations')
+    .select('id, name, type, latitude, longitude')
+    .eq('owner_id', companyId)
+  if (error) {
+    throw error
+  }
+  const places = (data ?? []).map((row) => readLocation(row)).sort((a, b) => a.name.localeCompare(b.name))
+  return withLivePositions(places)
 }
 
 export function watchLocations(
@@ -116,43 +168,27 @@ export function watchLocations(
   viewer: Viewer | undefined,
   onData: (rows: LocationRecord[]) => void,
   onError: () => void,
-): Unsubscribe {
-  const publish = (rows: LocationRecord[]) => {
-    rows.sort((a, b) => a.name.localeCompare(b.name))
-    onData(rows)
+): () => void {
+  let stop = false
+  const run = () => {
+    void listLocations(companyId, viewer)
+      .then((rows) => {
+        if (!stop) {
+          onData(rows)
+        }
+      })
+      .catch(() => {
+        if (!stop) {
+          onError()
+        }
+      })
   }
-  if (!seesEveryPlace(viewer)) {
-    const ids = viewer?.locationIds ?? []
-    if (ids.length === 0) {
-      onData([])
-      return () => undefined
-    }
-    const buckets = new Map<string, LocationRecord>()
-    const stops = ids.map((id) =>
-      onSnapshot(
-        doc(db, 'locations', id),
-        (item) => {
-          if (!item.exists() || item.data().companyId !== companyId) {
-            buckets.delete(id)
-          } else {
-            buckets.set(id, readLocation(item.id, item.data()))
-          }
-          publish([...buckets.values()])
-        },
-        () => onError(),
-      ),
-    )
-    return () => {
-      for (const stop of stops) {
-        stop()
-      }
-    }
+  run()
+  const timer = setInterval(run, 8000)
+  return () => {
+    stop = true
+    clearInterval(timer)
   }
-  return onSnapshot(
-    query(collection(db, 'locations'), where('companyId', '==', companyId)),
-    (snap) => publish(snap.docs.map((item) => readLocation(item.id, item.data()))),
-    () => onError(),
-  )
 }
 
 export async function saveLocation(input: {
@@ -188,41 +224,28 @@ export async function saveLocation(input: {
   if (input.longitude < -180 || input.longitude > 180) {
     return { ok: false, error: 'Longitude must be between -180 and 180.' }
   }
-  const area = (input.area ?? '').trim().slice(0, 80)
 
-  try {
-    if (input.id) {
-      await updateDoc(doc(db, 'locations', input.id), {
-        name,
-        type: input.type,
-        latitude: input.latitude,
-        longitude: input.longitude,
-        area,
-      })
-    } else {
-      await addDoc(collection(db, 'locations'), {
-        companyId: input.companyId,
-        name,
-        type: input.type,
-        latitude: input.latitude,
-        longitude: input.longitude,
-        area,
-        createdAt: serverTimestamp(),
-      })
-    }
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: friendlyError(error) }
+  const payload = {
+    name,
+    type: input.type,
+    latitude: input.latitude,
+    longitude: input.longitude,
   }
+  const result = input.id
+    ? await supabase.from('locations').update(payload).eq('id', input.id)
+    : await supabase.from('locations').insert({ ...payload, owner_id: input.companyId })
+  if (result.error) {
+    return { ok: false, error: friendlyError(result.error) }
+  }
+  return { ok: true }
 }
 
 export async function removeLocation(
   id: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  try {
-    await deleteDoc(doc(db, 'locations', id))
-    return { ok: true }
-  } catch (error) {
+  const { error } = await supabase.from('locations').delete().eq('id', id)
+  if (error) {
     return { ok: false, error: friendlyError(error) }
   }
+  return { ok: true }
 }

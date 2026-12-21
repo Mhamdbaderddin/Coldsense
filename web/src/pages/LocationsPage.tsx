@@ -62,7 +62,7 @@ export function LocationsPage() {
       setRecords(nextRecords)
       setError('')
     } catch {
-      setError('Cannot reach the practice database. Start it, then try again.')
+      setError('Cannot reach the database. Check the connection, then try again.')
     } finally {
       setLoading(false)
     }

@@ -16,6 +16,7 @@ import {
 } from '../readings/readings'
 import { isOffline, lastReadingLine } from '../readings/freshness'
 import { readingReason } from '../readings/reason'
+import { publicUrl } from '../lib/publicUrl'
 import { Brand } from '../ui/Brand'
 import { ConfirmBox } from '../ui/Confirm'
 import { NavIcon } from '../ui/NavIcon'
@@ -102,7 +103,7 @@ export function HomePage() {
         setPeople(nextPeople)
         setError('')
       } catch {
-        setError('Cannot reach the practice database. Start it, then try again.')
+        setError('Cannot reach the database. Check the connection, then try again.')
       } finally {
         setLoading(false)
       }
@@ -194,7 +195,7 @@ export function HomePage() {
       <section className="panel">
         <div className="hello-row">
         <h1 className="hello-line">
-          <img className="wave emoji-pop" src="/emoji/wave.png" alt="" />
+          <img className="wave emoji-pop" src={publicUrl('emoji/wave.png')} alt="" />
           Hello {user?.name}
         </h1>
         <div className="identity">

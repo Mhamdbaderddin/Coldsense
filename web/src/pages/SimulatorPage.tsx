@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { findFoodIn, rangeText } from '../food/catalog'
 import { useFoodTypes } from '../food/types'
 import { listStorage, type StorageRecord } from '../food/storage'
@@ -73,7 +73,7 @@ export function SimulatorPage() {
         })
         setError('')
       } catch {
-        setError('Cannot reach the practice database. Start it, then try again.')
+        setError('Cannot reach the database. Check the connection, then try again.')
       } finally {
         setLoading(false)
       }
@@ -94,6 +94,11 @@ export function SimulatorPage() {
     setHumidity(String(sample.humidity))
     setLight('200')
   }, [locationId, records])
+
+  // Every hook above must run on every render, so this check comes after them.
+  if (user && user.role !== 'owner') {
+    return <Navigate to="/" replace />
+  }
 
   function fill(kind: 'normal' | 'minor' | 'critical') {
     const stored = records.find((record) => record.locationId === locationId)

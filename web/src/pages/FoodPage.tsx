@@ -8,7 +8,6 @@ import {
   rangeText,
   suggestKnown,
   suggestRange,
-  FOODS,
   type FoodItem,
   type Range,
 } from '../food/catalog'
@@ -33,14 +32,14 @@ const OUTCOME_LABEL = {
 export function FoodPage() {
   const { user } = useSession()
   const [places, setPlaces] = useState<LocationRecord[]>([])
-  const [foods, setFoods] = useState<FoodItem[]>(FOODS)
+  const [foods, setFoods] = useState<FoodItem[]>([])
   const [records, setRecords] = useState<StorageRecord[]>([])
   const [readings, setReadings] = useState<ReadingRecord[]>([])
   const [locationId, setLocationId] = useState('')
-  const [foodKey, setFoodKey] = useState(FOODS[0].key)
+  const [foodKey, setFoodKey] = useState('')
   const [otherName, setOtherName] = useState('')
   const [quantity, setQuantity] = useState('')
-  const [range, setRange] = useState<Range>(FOODS[0].ideal)
+  const [range, setRange] = useState<Range>({ tempMin: 0, tempMax: 4, humidityMin: 80, humidityMax: 95 })
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pendingRemove, setPendingRemove] = useState<StorageRecord | null>(null)
   const [note, setNote] = useState('')
@@ -62,9 +61,16 @@ export function FoodPage() {
       setRecords(nextRecords)
       setReadings(nextReadings)
       setLocationId((current) => current || nextPlaces[0]?.id || '')
+      setFoodKey((current) =>
+        nextFoods.some((food) => food.key === current) ? current : nextFoods[0]?.key || '',
+      )
       setError('')
-    } catch {
-      setError('Cannot reach the practice database. Start it, then try again.')
+    } catch (caught) {
+      setError(
+        caught instanceof Error && caught.message
+          ? caught.message
+          : 'Cannot reach the database. Check the connection, then try again.',
+      )
     } finally {
       setLoading(false)
     }
@@ -128,32 +134,38 @@ export function FoodPage() {
     let nextKey = foodKey
     if (foodKey === 'other') {
       const name = otherName.trim()
-      const key = foodKeyFromName(name)
       const known = suggestKnown(name)
-      if (!name || !key) {
+      if (!name) {
         setError('Enter a food name.')
         window.scrollTo({ top: 0, behavior: 'smooth' })
         return
       }
-      food = {
-        key,
-        name,
-        ideal: known?.ideal ?? range,
-        safe: known?.safe ?? range,
-      }
-      nextKey = key
-      if (!foods.some((item) => item.key === key)) {
+      const existingType = foods.find(
+        (item) => item.name.trim().toLowerCase() === name.toLowerCase(),
+      )
+      if (existingType) {
+        food = existingType
+        nextKey = existingType.key
+      } else {
+        const safe = known?.safe ?? range
         const saved = await saveFoodType({
           companyId: user.companyId,
-          key,
+          key: foodKeyFromName(name) || 'custom',
           name,
-          safe: food.safe,
+          safe,
         })
         if (!saved.ok) {
           setError(saved.error)
           window.scrollTo({ top: 0, behavior: 'smooth' })
           return
         }
+        food = {
+          key: saved.id,
+          name,
+          ideal: known?.ideal ?? range,
+          safe,
+        }
+        nextKey = saved.id
       }
     }
     if (!food) {

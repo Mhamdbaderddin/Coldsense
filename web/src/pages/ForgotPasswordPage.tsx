@@ -26,14 +26,13 @@ export function ForgotPasswordPage() {
         <Brand />
         <h1>Reset password</h1>
         <p className="subtitle">
-          Enter your email. Practice mode does not send a real email.
+          Enter your email. If an account uses it, a reset link is sent.
         </p>
 
         {error ? <p className="form-error">{error}</p> : null}
         {sent ? (
           <p className="form-success">
-            This practice database does not email a reset link. Use the password you chose when you
-            registered.
+            If an account uses that email, a reset link is sent. Check your inbox.
           </p>
         ) : null}
 

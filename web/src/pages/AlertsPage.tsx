@@ -12,7 +12,7 @@ import { findFoodIn, type FoodItem } from '../food/catalog'
 import { useFoodTypes } from '../food/types'
 import { listStorage, type StorageRecord } from '../food/storage'
 import { listLocations, type LocationRecord } from '../locations/locations'
-import { closeAlert, listAlerts, type AlertRecord } from '../readings/readings'
+import { listAlerts, type AlertRecord } from '../readings/readings'
 import { Empty, ErrorMessage, Loading } from '../ui/Status'
 
 function visible(locationId: string, role: UserRole, locationIds: string[]) {
@@ -62,7 +62,6 @@ export function AlertsPage() {
   const [alerts, setAlerts] = useState<AlertRecord[]>([])
   const [placeId, setPlaceId] = useState('all')
   const [error, setError] = useState('')
-  const [note, setNote] = useState('')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -88,7 +87,7 @@ export function AlertsPage() {
         setPlaceId(allowed.some((place) => place.id === requestedPlace) ? requestedPlace : 'all')
         setError('')
       } catch {
-        setError('Cannot reach the practice database. Start it, then try again.')
+        setError('Cannot reach the database. Check the connection, then try again.')
       } finally {
         setLoading(false)
       }
@@ -97,20 +96,6 @@ export function AlertsPage() {
 
   const placeName = (id: string) => places.find((place) => place.id === id)?.name ?? 'Unknown place'
   const shown = alerts.filter((alert) => placeId === 'all' || alert.locationId === placeId)
-
-  async function handleClose(alertId: string) {
-    const result = await closeAlert(alertId)
-    if (!result.ok) {
-      setNote('')
-      setError(result.error)
-      return
-    }
-    setError('')
-    setNote('Alert closed.')
-    setAlerts((current) =>
-      current.map((alert) => (alert.id === alertId ? { ...alert, status: 'closed' } : alert)),
-    )
-  }
 
   return (
     <main className="home-page">
@@ -125,7 +110,6 @@ export function AlertsPage() {
           not a lab measurement.
         </p>
         <ErrorMessage text={error} />
-        {note ? <p className="form-success">{note}</p> : null}
         {loading ? <Loading /> : null}
         {!loading && alerts.length === 0 ? <Empty text="No alerts." /> : null}
         {alerts.length > 0 ? (
@@ -174,11 +158,6 @@ export function AlertsPage() {
                     <span className="place-type">{detail.shelfLife}</span>
                   ) : null}
                 </span>
-                {user?.role === 'owner' && alert.status !== 'closed' ? (
-                  <button type="button" className="button-quiet" onClick={() => void handleClose(alert.id)}>
-                    Close
-                  </button>
-                ) : null}
               </li>
             )
           })}

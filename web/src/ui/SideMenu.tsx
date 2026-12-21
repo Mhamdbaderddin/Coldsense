@@ -98,12 +98,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <NavIcon kind="people" />
                 Team
               </NavLink>
+              <NavLink className="home-link nav-row" to={`/simulator${placeQuery}`}>
+                <NavIcon kind="sensor" />
+                Practice sensor
+              </NavLink>
             </>
           ) : null}
-          <NavLink className="home-link nav-row" to={`/simulator${placeQuery}`}>
-            <NavIcon kind="sensor" />
-            Practice sensor
-          </NavLink>
           <NavLink className="home-link nav-row" to={`/chart${placeQuery}`}>
             <NavIcon kind="chart" />
             Chart

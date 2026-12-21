@@ -81,7 +81,7 @@ export function TrackPage() {
         }
       } catch {
         if (!cancel) {
-          setError('Cannot reach the practice database. Start it, then try again.')
+          setError('Cannot reach the database. Check the connection, then try again.')
         }
       }
       if (role === 'owner') {
@@ -105,13 +105,13 @@ export function TrackPage() {
         setLoading(false)
         setError('')
       },
-      () => setError('Cannot reach the practice database. Start it, then try again.'),
+      () => setError('Cannot reach the database. Check the connection, then try again.'),
     )
     const stopReadings = watchReadings(
       companyId,
       viewer,
       (rows) => setReadings(rows),
-      () => setError('Cannot reach the practice database. Start it, then try again.'),
+      () => setError('Cannot reach the database. Check the connection, then try again.'),
     )
     return () => {
       cancel = true

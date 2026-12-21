@@ -12,6 +12,7 @@
     "emulators": "npm.cmd --prefix ../functions run build && node ./scripts/start-emulators.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
     "firebase": "^13.2.0",
     "leaflet": "^1.9.4",
     "react": "^19.3.1",

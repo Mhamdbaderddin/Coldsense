@@ -85,7 +85,7 @@ export function TeamPage() {
       setReadings(nextReadings)
       setError('')
     } catch {
-      setError('Cannot reach the practice database. Start it, then try again.')
+      setError('Cannot reach the database. Check the connection, then try again.')
     } finally {
       setLoading(false)
     }
@@ -243,7 +243,7 @@ export function TeamPage() {
             />
           </label>
           <label>
-            Password
+            Password (at least 8 characters)
             <input
               type="password"
               value={password}
@@ -279,6 +279,7 @@ export function TeamPage() {
                 <input
                   type={role === 'driver' ? 'radio' : 'checkbox'}
                   name="place"
+                  value={place.id}
                   disabled={Boolean(taken)}
                   checked={selectedIds.includes(place.id)}
                   onChange={() =>
@@ -306,7 +307,8 @@ export function TeamPage() {
                 <span>
                   <strong>{person.name}</strong>
                   <span className="place-type">
-                    {ROLE_LABELS[person.role]} · {person.email}
+                    {ROLE_LABELS[person.role]}
+                    {person.email ? ` · ${person.email}` : ''}
                     {person.role === 'owner'
                       ? ''
                       : ` · ${person.locationIds.map(placeName).join(', ') || 'No place'}`}

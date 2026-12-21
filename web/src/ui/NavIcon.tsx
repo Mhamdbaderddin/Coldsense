@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react'
+import { publicUrl } from '../lib/publicUrl'
 
 const PICTURES = {
-  pin: '/emoji/pin.png',
-  box: '/emoji/box.png',
-  people: '/emoji/people.png',
-  sensor: '/emoji/sensor.png',
-  chart: '/emoji/chart.png',
-  map: '/emoji/map.png',
-  truck: '/emoji/truck.png',
-  report: '/emoji/report.png',
-  alert: '/emoji/alert.png',
+  pin: publicUrl('emoji/pin.png'),
+  box: publicUrl('emoji/box.png'),
+  people: publicUrl('emoji/people.png'),
+  sensor: publicUrl('emoji/sensor.png'),
+  chart: publicUrl('emoji/chart.png'),
+  map: publicUrl('emoji/map.png'),
+  truck: publicUrl('emoji/truck.png'),
+  report: publicUrl('emoji/report.png'),
+  alert: publicUrl('emoji/alert.png'),
 } as const
 
 export function PageTitle({

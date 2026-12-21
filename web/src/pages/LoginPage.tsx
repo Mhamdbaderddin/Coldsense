@@ -1,15 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { REMOVED_ACCOUNT, login, useSession } from '../auth/session'
+import { publicUrl } from '../lib/publicUrl'
 import { AuthArt } from '../ui/AuthArt'
 import { Brand } from '../ui/Brand'
 
 export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
-  const justRegistered = Boolean(
-    (location.state as { registered?: boolean } | null)?.registered,
-  )
+  const notice = String((location.state as { notice?: string } | null)?.notice ?? '')
   const { removed } = useSession()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -29,14 +28,12 @@ export function LoginPage() {
     <main className="auth-page">
       <AuthArt>
       <form className="auth-card" onSubmit={handleSubmit} noValidate>
-        <img className="cold-box emoji-pop" src="/emoji/ice.png" alt="" />
+        <img className="cold-box emoji-pop" src={publicUrl('emoji/ice.png')} alt="" />
         <Brand />
         <h1>Log in</h1>
         <p className="subtitle">Staff, drivers, and the owner use this same page.</p>
 
-        {justRegistered ? (
-          <p className="form-success">Account created. You can log in now.</p>
-        ) : null}
+        {notice ? <p className="form-success">{notice}</p> : null}
         {removed ? <p className="form-error">{REMOVED_ACCOUNT}</p> : null}
         {!removed && error ? <p className="form-error">{error}</p> : null}
 

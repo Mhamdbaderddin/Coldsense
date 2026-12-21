@@ -78,7 +78,7 @@ export function PlacePage() {
         setError('')
       } catch {
         if (!cancel) {
-          setError('Cannot reach the practice database. Start it, then try again.')
+          setError('Cannot reach the database. Check the connection, then try again.')
           setLoading(false)
         }
       }
@@ -90,7 +90,7 @@ export function PlacePage() {
         setReadings(rows.filter((reading) => reading.locationId === placeId))
         setLoading(false)
       },
-      () => setError('Cannot reach the practice database. Start it, then try again.'),
+      () => setError('Cannot reach the database. Check the connection, then try again.'),
     )
     return () => {
       cancel = true

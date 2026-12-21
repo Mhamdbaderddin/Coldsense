@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { register } from '../auth/session'
+import { publicUrl } from '../lib/publicUrl'
 import { AuthArt } from '../ui/AuthArt'
 import { Brand } from '../ui/Brand'
 
@@ -26,6 +27,13 @@ export function RegisterPage() {
       setError(result.error)
       return
     }
+    if ('needsConfirm' in result && result.needsConfirm) {
+      navigate('/login', {
+        replace: true,
+        state: { notice: 'Account created. Confirm the email, then log in.' },
+      })
+      return
+    }
     navigate('/', { replace: true })
   }
 
@@ -33,7 +41,7 @@ export function RegisterPage() {
     <main className="auth-page">
       <AuthArt>
       <form className="auth-card" onSubmit={handleSubmit} noValidate>
-        <img className="cold-box emoji-pop" src="/emoji/ice.png" alt="" />
+        <img className="cold-box emoji-pop" src={publicUrl('emoji/ice.png')} alt="" />
         <Brand />
         <h1>Create owner account</h1>
         <p className="subtitle">
