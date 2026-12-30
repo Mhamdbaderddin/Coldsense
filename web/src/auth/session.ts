@@ -53,6 +53,12 @@ function authMessage(error: unknown): string {
   if (message.includes('unable to validate email') || message.includes('invalid email')) {
     return 'Enter a valid email address.'
   }
+  if (message.includes('email rate limit')) {
+    return 'Too many emails were sent from ColdSense. Wait an hour, then try again.'
+  }
+  if (message.includes('for security purposes')) {
+    return 'An email was just sent. Wait a minute, then try again.'
+  }
   if (message.includes('network') || message.includes('failed to fetch')) {
     return 'Cannot reach the database. Check the connection, then try again.'
   }
