@@ -3,12 +3,17 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { REMOVED_ACCOUNT, login, useSession } from '../auth/session'
 import { AuthLayout } from '../ui/AuthArt'
 import { ErrorMessage } from '../ui/Status'
+import { emailLink } from '../lib/supabase'
+
+const OLD_LINK =
+  'This email link is old or was already used. If you confirmed your email before, log in here.'
 
 export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const notice = String((location.state as { notice?: string } | null)?.notice ?? '')
   const { removed } = useSession()
+  const oldLink = !notice && emailLink?.kind === 'confirm' && emailLink.failed ? OLD_LINK : ''
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -34,7 +39,7 @@ export function LoginPage() {
     >
 
         {notice ? <p className="message message-ok">{notice}</p> : null}
-        <ErrorMessage text={removed ? REMOVED_ACCOUNT : error} />
+        <ErrorMessage text={removed ? REMOVED_ACCOUNT : error || oldLink} />
 
         <label>
           Email

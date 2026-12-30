@@ -146,6 +146,14 @@ export function useSession(): SessionState {
   return useSyncExternalStore(subscribe, () => state)
 }
 
+/**
+ * Where email links come back to: the site root, which may sit under a sub-path such
+ * as /Coldsense/. Supabase must list this address, or it sends people somewhere else.
+ */
+function siteAddress(): string {
+  return `${window.location.origin}${import.meta.env.PROD ? window.location.pathname : '/'}`
+}
+
 export async function register(input: {
   companyName: string
   name: string
@@ -175,7 +183,10 @@ export async function register(input: {
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { data: { company: companyName, fname, lname } },
+    options: {
+      data: { company: companyName, fname, lname },
+      emailRedirectTo: siteAddress(),
+    },
   })
   if (error) {
     return { ok: false, error: authMessage(error) }
@@ -238,10 +249,7 @@ export async function requestPasswordReset(emailInput: string): Promise<AuthResu
   }
 
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    // Point at the site root, which may sit under a sub-path such as /Coldsense/.
-    // In production the routes live in the hash, so the path is already the root.
-    // main.tsx sees ?reset=1 and opens the reset page once Supabase has read the link.
-    redirectTo: `${window.location.origin}${import.meta.env.PROD ? window.location.pathname : '/'}?reset=1`,
+    redirectTo: `${siteAddress()}?reset=1`,
   })
   if (error) {
     const message = dbMessage(error, '').toLowerCase()

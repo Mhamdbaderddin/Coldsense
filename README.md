@@ -79,6 +79,6 @@ The model is `deepseek/deepseek-v4.1-flash`. To use another one, add the secret 
 
 1. The repository secrets `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
 2. Settings, Pages, Source set to GitHub Actions.
-3. The site's address in Supabase, under Authentication, URL Configuration. Password reset emails need it.
+3. The site's address in Supabase, under Authentication, URL Configuration. Set it as the Site URL and add it to Redirect URLs with `**` at the end, for example `https://mhamdbaderddin.github.io/Coldsense/**`. Password reset and confirm emails need both; without them the links open `localhost`.
 
 `DECISIONS.md` has the short reason for each design choice.

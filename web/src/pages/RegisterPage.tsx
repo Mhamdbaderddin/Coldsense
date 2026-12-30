@@ -29,7 +29,7 @@ export function RegisterPage() {
     if ('needsConfirm' in result && result.needsConfirm) {
       navigate('/login', {
         replace: true,
-        state: { notice: 'Account created. Confirm the email, then log in.' },
+        state: { notice: 'Account created. Open the link in your email and you go straight in.' },
       })
       return
     }
