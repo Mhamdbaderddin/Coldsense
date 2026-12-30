@@ -23,8 +23,22 @@ const rows = {
 describe('the facts the assistant gets', () => {
   it('carries the level, the period and the practice mark', () => {
     const place = buildFacts(rows, now).places[0]
-    expect(place.latest).toMatchObject({ level: 'Critical', minutes_ago: 10, from_practice_sensor: true })
+    expect(place.latest).toMatchObject({ level: 'Critical', read: '10 minutes ago', from_practice_sensor: true })
     expect(place.period).toEqual({ readings: 2, coldest_c: 3, warmest_c: 10, out_of_range: 1 })
+  })
+
+  it('says when an old alert was raised, so its old numbers are not read as current', () => {
+    const alert = {
+      location_id: 'a',
+      severity: 'Critical',
+      status: 'active',
+      message: 'No data for 678 minutes.',
+      created_at: '2026-11-30T12:00:00Z',
+    }
+    expect(buildFacts({ ...rows, alerts: [alert] }, now).alerts[0]).toMatchObject({
+      raised: '30 days ago',
+      message_when_raised: 'No data for 678 minutes.',
+    })
   })
 
   it('uses the same rule as the website', () => {
