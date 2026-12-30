@@ -125,9 +125,6 @@ const SHELF_MINUTES: Record<string, number> = {
   'ice-cream': 30,
 }
 
-export const RANGE_LEGEND =
-  'OK means inside the saved range. Minor means outside the saved range and still inside the safe limit. Critical means past the safe limit.'
-
 export function shelfBudgetMinutes(foodKey: string): number {
   return SHELF_MINUTES[foodKey] ?? 120
 }
@@ -146,13 +143,6 @@ export function correctiveAction(reading: ReadingNumbers, confirmed: Range): str
     parts.push('Check the door seal.')
   }
   return parts.join(' ')
-}
-
-export function outsideSavedRange(reading: ReadingNumbers, confirmed: Range): boolean {
-  return (
-    outside(reading.temperature, confirmed.tempMin, confirmed.tempMax) ||
-    outside(reading.humidity, confirmed.humidityMin, confirmed.humidityMax)
-  )
 }
 
 export function shelfMinutesLeft(input: { foodKey: string; alertAt: number; now: number }): number {

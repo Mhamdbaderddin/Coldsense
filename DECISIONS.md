@@ -22,19 +22,27 @@ The owner chooses the range the food should stay in. The safe limit comes from t
 
 There is no separate admin role. The person who creates the company can add places, food, and staff. Staff and drivers only see the places they were given.
 
-## Practice sensor uses the real path
+## Practice sensor never touches a real sensor
 
-Practice sensor signs in as the place's device and calls the same function as the ESP32. A demo without hardware therefore still tests the login, the saving, and the alert.
+Practice sensor used to sign in as the place's device, and to do that it reset the device's password. On a place with a real ESP32, that would have locked the ESP32 out. It now calls `simulate_location_reading`, which saves the reading on a separate practice device. A demo without hardware still tests the saving, the level, and the alert. It does not test the device login.
+
+## The AI explains, the rules decide
+
+The assistant can answer questions, explain an alert, and summarise a day. It cannot set or change a level, close an alert, or say that food is safe. A language model can be wrong, and a wrong "OK" could make someone ill, so the level always comes from the rules.
+
+## One temperature scale on Home
+
+A list of numbers makes the reader compare each one with its own limit. Home draws every place on one scale with its range behind it, so a reading that is out of place looks out of place.
 
 ## Defense answers
 
-**How does a reading become an alert?** The sender compares the reading with the range and sends a level: 0, 1, or 2. For a practice reading, the sender is the website. Saving the reading starts a database trigger, `process_reading`. Level 0 creates no alert. Level 1 creates a Minor alert and level 2 a Critical one. The website never writes to the alerts table.
+**How does a reading become an alert?** The sender compares the reading with the range and sends a level: 0, 1, or 2. For a practice reading, the database function `simulate_location_reading` works out the level. Saving the reading starts a database trigger, `process_reading`. Level 0 creates no alert. Level 1 creates a Minor alert and level 2 a Critical one. The website never writes to the alerts table.
 
 **Why does the device judge the reading, and not the database?** The device has to sound its own alarm even when the internet is down. The cost is that the database trusts the level it receives. Only a signed-in device can send one, and only for itself.
 
 **Why don't repeated readings fill the alert list?** The database remembers one open problem of each kind for each device. More bad readings update that alert. If Minor becomes Critical, the same alert is raised.
 
-**How does an alert close?** The next normal reading from that device marks it resolved, and the website shows it as Closed. This website has no button to close one by hand.
+**How does an alert close?** The next normal reading from that device marks it resolved, and the website shows it as Closed. The owner can also close one by hand, through the database function `close_alert`, which checks that the caller owns the device. A "no data" alert comes back while the sensor is still silent.
 
 **How is a driver kept out of another truck?** `location_assignments` lists the places each person was given. The rules in `003_rls.sql` return a place, and its devices, readings, and alerts, only when it is on that list. A driver who changes the website's code still gets nothing back for another truck.
 
@@ -48,4 +56,10 @@ Practice sensor signs in as the place's device and calls the same function as th
 
 **What does Remove do?** The same function checks that the person belongs to that owner, then deletes their login. They cannot sign in again.
 
-**Where is the AI?** Not in this website, where the owner types the range. The shared backend has a function, `negotiate-range`, that suggests one. The safe limit still applies to a suggested range.
+**Where is the AI?** In the server function `coldsense-ai`. The website sends it a question. It reads the places, food, readings, and alerts with the person's own login, so a driver's question is answered from that driver's truck only. It then sends those facts to a DeepSeek model through OpenRouter and returns the answer.
+
+**How do you stop the AI from making things up?** It is given the real numbers, with the level already worked out, and told to use only those and to say when the answer is not there. That lowers the risk but does not remove it, so the page tells people that AI can be wrong.
+
+**What leaves the system?** The question, place names, food, readings, and alert messages. Staff names and emails are not included unless someone types them in a question.
+
+**Where is the AI key?** In Supabase's secrets, on the server. The browser never receives it. Each person is also limited to about 20 requests every 10 minutes, so one person cannot easily use up the credit.

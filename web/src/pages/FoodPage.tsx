@@ -16,18 +16,10 @@ import { ensureFoodTypes, saveFoodType } from '../food/types'
 import { listLocations, type LocationRecord } from '../locations/locations'
 import { readingReason } from '../readings/reason'
 import { ConfirmBox } from '../ui/Confirm'
-import { Brand } from '../ui/Brand'
-import { PageTitle } from '../ui/NavIcon'
+import { Badge, Page, showForm } from '../ui/Page'
 import { useNotice } from '../ui/Notice'
 import { Empty, ErrorMessage, Loading } from '../ui/Status'
 import { latestReading, listReadings, type ReadingRecord } from '../readings/readings'
-
-const OUTCOME_LABEL = {
-  ok: 'OK',
-  minor: 'Minor',
-  critical: 'Critical',
-  'no-food': 'No food',
-} as const
 
 export function FoodPage() {
   const { user } = useSession()
@@ -127,7 +119,6 @@ export function FoodPage() {
     event.preventDefault()
     if (!user?.companyId) {
       setError('Choose a food.')
-      window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
     let food = findFoodIn(foods, foodKey)
@@ -137,7 +128,6 @@ export function FoodPage() {
       const known = suggestKnown(name)
       if (!name) {
         setError('Enter a food name.')
-        window.scrollTo({ top: 0, behavior: 'smooth' })
         return
       }
       const existingType = foods.find(
@@ -156,7 +146,6 @@ export function FoodPage() {
         })
         if (!saved.ok) {
           setError(saved.error)
-          window.scrollTo({ top: 0, behavior: 'smooth' })
           return
         }
         food = {
@@ -170,13 +159,11 @@ export function FoodPage() {
     }
     if (!food) {
       setError('Choose a food.')
-      window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
     const problem = rangeError(food, range)
     if (problem) {
       setError(problem)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
     const existing = records.find(
@@ -197,7 +184,6 @@ export function FoodPage() {
       } else {
         setError(result.error)
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
     setQuantity('')
@@ -205,7 +191,7 @@ export function FoodPage() {
     setOtherName('')
     setFoodKey(nextKey)
     setError('')
-    show('Data saved successfully.', 'success', 2000)
+    show(editingId ? 'Changes saved.' : 'Food saved.')
     await refresh(user.companyId)
   }
 
@@ -216,9 +202,15 @@ export function FoodPage() {
     setFoodKey(record.foodKey)
     setQuantity(String(record.quantity))
     setRange(record.confirmedRange)
-    setNote('Editing this food.')
+    setNote('')
     setError('')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    showForm('food-form')
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    setQuantity('')
+    setError('')
   }
 
   async function confirmRemove() {
@@ -236,40 +228,91 @@ export function FoodPage() {
     }
     setPendingRemove(null)
     setError('')
-    show('Item removed successfully.', 'success', 2000)
+    show('Food removed.')
     await refresh(user.companyId)
   }
 
   const placeName = (id: string) => places.find((place) => place.id === id)?.name ?? 'Unknown place'
 
+  const foodName = (key: string) => findFoodIn(foods, key)?.name ?? 'Food'
+  const known = foodKey === 'other' ? suggestKnown(otherName) : undefined
+
+  function rangeField(field: keyof Range, label: string, step: string) {
+    return (
+      <label>
+        {label}
+        <input
+          type="number"
+          step={step}
+          value={Number.isFinite(range[field]) ? range[field] : ''}
+          onChange={(event) => updateRange(field, event.target.value)}
+        />
+      </label>
+    )
+  }
+
   return (
-    <main className="home-page">
-      <header className="home-header">
-        <Brand />
-        <Link className="header-back" to="/">Back</Link>
-      </header>
-      <section className="panel">
-        <PageTitle kind="box">Food</PageTitle>
-        <p className="guide">
-          <span className="tone-ok">OK</span> is inside that range.{' '}
-          <span className="tone-minor">Minor</span> is a little outside it.{' '}
-          <span className="tone-critical">Critical</span> is past the safe limit.
-        </p>
-        <ErrorMessage text={error} />
-        {notice}
-        {note ? <p className="form-success">{note}</p> : null}
-        {!loading && places.length === 0 ? (
-          <p>
-            <Link className="home-link" to="/locations">
-              Add a location
-            </Link>
-          </p>
-        ) : null}
-        <form id="food-form" className="place-form" onSubmit={handleSubmit}>
+    <Page title="Food" intro="What you store in each place, and the temperature and humidity you want it kept at.">
+      {notice}
+      <div className="split">
+        <section className="surface">
+          <h2>Stored now</h2>
+          {loading ? <Loading text="Getting your food" /> : null}
+          {!loading && records.length === 0 ? (
+            <Empty text="No food saved yet. Add the first one with the form on this page." />
+          ) : null}
+          <ul className="rows">
+            {records.map((record) => {
+              const reading = latestReading(readings, record.locationId)
+              const place = placeName(record.locationId)
+              const food = findFoodIn(foods, record.foodKey)
+              return (
+                <li key={record.id}>
+                  <div>
+                    <div className="row-title">
+                      <Badge tone={reading?.outcome ?? 'waiting'} />
+                      <h3>{foodName(record.foodKey)}</h3>
+                    </div>
+                    <p>
+                      {record.quantity} kg in {place}
+                    </p>
+                    <p>Saved range: {rangeText(record.confirmedRange)}</p>
+                    {food ? <p className="quiet">Safe limit: {rangeText(food.safe)}</p> : null}
+                    <p className="quiet">
+                      {reading ? readingReason(reading, records, place, foods) : 'No reading yet.'}
+                    </p>
+                  </div>
+                  <div className="row-actions">
+                    <button type="button" className="button button-quiet button-small" onClick={() => startEdit(record)}>
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-quiet button-small"
+                      onClick={() => setPendingRemove(record)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+        <form id="food-form" className="surface form" onSubmit={handleSubmit}>
+          <h2>{editingId ? `Edit ${foodName(foodKey)}` : 'Add food'}</h2>
+          <ErrorMessage text={error} />
+          {!loading && places.length === 0 ? (
+            <Empty text="Food needs a place first.">
+              <Link className="button button-quiet" to="/locations">
+                Add a place
+              </Link>
+            </Empty>
+          ) : null}
           <label>
-            Location
+            Place
             <select value={locationId} onChange={(event) => setLocationId(event.target.value)}>
-              {places.length === 0 ? <option value="">Add a location first</option> : null}
+              {places.length === 0 ? <option value="">Add a place first</option> : null}
               {places.map((place) => (
                 <option key={place.id} value={place.id}>
                   {place.name}
@@ -282,28 +325,8 @@ export function FoodPage() {
             <select
               value={foodKey}
               onChange={(event) => {
-                const next = event.target.value
                 setEditingId(null)
-                setFoodKey(next)
-                if (next === 'other') {
-                  return
-                }
-                const food = findFoodIn(foods, next)
-                if (!food) {
-                  return
-                }
-                const suggestion = suggestRange(food, rememberedRange(records, next))
-                setRange({
-                  tempMin: suggestion.range.tempMin,
-                  tempMax: suggestion.range.tempMax,
-                  humidityMin: suggestion.range.humidityMin,
-                  humidityMax: suggestion.range.humidityMax,
-                })
-                setNote(
-                  suggestion.fromMemory
-                    ? 'Using the range you confirmed last time for this food.'
-                    : 'Suggested range for this food. You can change it before saving.',
-                )
+                setFoodKey(event.target.value)
               }}
             >
               {foods.map((food) => (
@@ -311,38 +334,17 @@ export function FoodPage() {
                   {food.name}
                 </option>
               ))}
-              <option value="other">Other</option>
+              <option value="other">Something else</option>
             </select>
           </label>
           {foodKey === 'other' ? (
             <label>
               Name
-              <span className="clear-wrap">
-                <input
-                  value={otherName}
-                  onChange={(event) => setOtherName(event.target.value)}
-                  placeholder="Fish"
-                />
-                {otherName ? (
-                  <button
-                    type="button"
-                    className="clear-x"
-                    aria-label="Clear name"
-                    onClick={() => setOtherName('')}
-                  >
-                    ×
-                  </button>
-                ) : null}
-              </span>
+              <input value={otherName} onChange={(event) => setOtherName(event.target.value)} placeholder="Fish" />
             </label>
           ) : null}
-          {foodKey === 'other' && suggestKnown(otherName) ? (
-            <p className="place-type">
-              Suggested for {suggestKnown(otherName)?.name}. You can change the numbers before saving.
-            </p>
-          ) : null}
           <label>
-            Quantity (kg)
+            Quantity in kg
             <input
               type="number"
               min="0"
@@ -351,102 +353,35 @@ export function FoodPage() {
               onChange={(event) => setQuantity(event.target.value)}
             />
           </label>
-          <div className="range-grid" key={`${foodKey}-${editingId ?? 'new'}`}>
-            <label>
-              Lowest °C
-              <input
-                type="number"
-                step="0.1"
-                value={Number.isFinite(range.tempMin) ? range.tempMin : ''}
-                onChange={(event) => updateRange('tempMin', event.target.value)}
-              />
-            </label>
-            <label>
-              Highest °C
-              <input
-                type="number"
-                step="0.1"
-                value={Number.isFinite(range.tempMax) ? range.tempMax : ''}
-                onChange={(event) => updateRange('tempMax', event.target.value)}
-              />
-            </label>
-            <label>
-              Lowest humidity %
-              <input
-                type="number"
-                step="1"
-                value={Number.isFinite(range.humidityMin) ? range.humidityMin : ''}
-                onChange={(event) => updateRange('humidityMin', event.target.value)}
-              />
-            </label>
-            <label>
-              Highest humidity %
-              <input
-                type="number"
-                step="1"
-                value={Number.isFinite(range.humidityMax) ? range.humidityMax : ''}
-                onChange={(event) => updateRange('humidityMax', event.target.value)}
-              />
-            </label>
+          <div className="pair">
+            {rangeField('tempMin', 'Lowest °C', '0.1')}
+            {rangeField('tempMax', 'Highest °C', '0.1')}
+            {rangeField('humidityMin', 'Lowest humidity %', '1')}
+            {rangeField('humidityMax', 'Highest humidity %', '1')}
           </div>
-          <p className="guide">
-            The saved range is the band you accept. Inside it is OK. A little outside it, still
-            inside the safe limit, is Minor. The safe limit is the widest band this food allows.
-            Past it is Critical.
+          <p className="quiet">
+            {known ? `Suggested for ${known.name}. You can change it before saving.` : foodKey === 'other' ? '' : note}
           </p>
-          <button type="submit">{editingId ? 'Save changes' : 'Save food'}</button>
+          <div className="row-actions">
+            <button type="submit" className="button">
+              {editingId ? 'Save changes' : 'Save food'}
+            </button>
+            {editingId ? (
+              <button type="button" className="button button-quiet" onClick={cancelEdit}>
+                Cancel
+              </button>
+            ) : null}
+          </div>
         </form>
-        {loading ? <Loading /> : null}
-        {!loading && records.length === 0 ? <Empty text="No food saved yet." /> : null}
-        <ul className="place-list">
-          {records.map((record) => {
-            const reading = latestReading(readings, record.locationId)
-            const place = placeName(record.locationId)
-            return (
-            <li key={record.id} className="place-card">
-              <span>
-                <strong>
-                  {reading ? (
-                    <span className={`severity severity-${reading.outcome}`}>
-                      {OUTCOME_LABEL[reading.outcome]}
-                    </span>
-                  ) : (
-                    <span className="severity severity-no-food">Waiting</span>
-                  )}
-                  {findFoodIn(foods, record.foodKey)?.name ?? record.foodKey}
-                </strong>
-                <span className="place-type">{place}</span>
-                <span className="place-type">{record.quantity} kg</span>
-                <span className="place-type">Saved range {rangeText(record.confirmedRange)}</span>
-                {findFoodIn(foods, record.foodKey) ? (
-                  <span className="place-type">
-                    Safe limit {rangeText(findFoodIn(foods, record.foodKey)!.safe)}
-                  </span>
-                ) : null}
-                <span className="place-type">
-                  {reading ? readingReason(reading, records, place, foods) : 'No reading yet.'}
-                </span>
-              </span>
-              <span className="row-actions">
-                <button type="button" className="button-quiet" onClick={() => startEdit(record)}>
-                  Edit
-                </button>
-                <button type="button" className="button-quiet" onClick={() => setPendingRemove(record)}>
-                  Remove
-                </button>
-              </span>
-            </li>
-            )
-          })}
-        </ul>
-        {pendingRemove ? (
-          <ConfirmBox
-            title={`Remove ${findFoodIn(foods, pendingRemove.foodKey)?.name ?? 'this food'}?`}
-            onConfirm={() => void confirmRemove()}
-            onCancel={() => setPendingRemove(null)}
-          />
-        ) : null}
-      </section>
-    </main>
+      </div>
+      {pendingRemove ? (
+        <ConfirmBox
+          title={`Remove ${foodName(pendingRemove.foodKey)} from ${placeName(pendingRemove.locationId)}?`}
+          detail="Readings there stop raising alerts for it."
+          onConfirm={() => void confirmRemove()}
+          onCancel={() => setPendingRemove(null)}
+        />
+      ) : null}
+    </Page>
   )
 }

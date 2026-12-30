@@ -1,298 +1,173 @@
-import { useEffect, useState } from 'react'
-import { CircleMarker, MapContainer, TileLayer } from 'react-leaflet'
 import { Link, useParams } from 'react-router-dom'
-import { judgeValue } from '../alerts/severity'
-import { useSession, type UserRole } from '../auth/session'
-import { TemperatureChart } from '../charts/TemperatureChart'
+import { ReadingCharts } from '../charts/ReadingCharts'
+import { rangesAt, useCompany } from '../data/useCompany'
 import { findFoodIn, rangeText } from '../food/catalog'
-import { listStorage, type StorageRecord } from '../food/storage'
-import { useFoodTypes } from '../food/types'
-import { listLocations, type LocationRecord } from '../locations/locations'
+import { PlaceMap } from '../locations/PlaceMap'
+import { isOffline } from '../readings/freshness'
 import { readingReason } from '../readings/reason'
-import { Brand } from '../ui/Brand'
-import { PageTitle } from '../ui/NavIcon'
-import { shownReading, sourceLabel, watchReadings, type ReadingRecord } from '../readings/readings'
-import { withinWindow, type TimeWindow } from '../readings/window'
-import { ColorKey } from '../ui/ColorKey'
+import { shownReading, sourceLabel } from '../readings/readings'
+import { Badge, Page } from '../ui/Page'
 import { Empty, ErrorMessage, Loading } from '../ui/Status'
-import 'leaflet/dist/leaflet.css'
-
-type Filter = 'overview' | 'chart' | 'readings' | 'map'
-
-const TYPE_LABELS = {
-  warehouse: 'Warehouse',
-  booth: 'Store',
-  truck: 'Truck',
-} as const
-
-function clock(ms: number): string {
-  if (!ms) {
-    return 'Just now'
-  }
-  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-}
-
-function when(ms: number): string {
-  if (!ms) {
-    return 'Just now'
-  }
-  return new Date(ms).toLocaleString()
-}
+import { ROLE_LABEL, TYPE_LABEL, ago, when } from '../ui/labels'
 
 export function PlacePage() {
   const { placeId = '' } = useParams()
-  const { user } = useSession()
-  const foods = useFoodTypes(user?.companyId)
-  const [place, setPlace] = useState<LocationRecord | null>(null)
-  const [records, setRecords] = useState<StorageRecord[]>([])
-  const [readings, setReadings] = useState<ReadingRecord[]>([])
-  const [filter, setFilter] = useState<Filter>('overview')
-  const [window, setWindow] = useState<TimeWindow>('all')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const { user, foods, places, records, readings, people, alerts, error, loading } = useCompany({ people: true })
+  const place = places.find((item) => item.id === placeId)
 
-  useEffect(() => {
-    if (!user?.companyId || !placeId) {
-      return
-    }
-    const companyId = user.companyId
-    const role: UserRole = user.role
-    const locationIds = user.locationIds
-    let cancel = false
-    void (async () => {
-      try {
-        const viewer = { role, locationIds }
-        const [nextPlaces, nextRecords] = await Promise.all([
-          listLocations(companyId, viewer),
-          listStorage(companyId, viewer),
-        ])
-        if (cancel) {
-          return
-        }
-        const allowed =
-          role === 'owner' ? nextPlaces : nextPlaces.filter((item) => locationIds.includes(item.id))
-        setPlace(allowed.find((item) => item.id === placeId) ?? null)
-        setRecords(nextRecords.filter((record) => record.locationId === placeId))
-        setError('')
-      } catch {
-        if (!cancel) {
-          setError('Cannot reach the database. Check the connection, then try again.')
-          setLoading(false)
-        }
-      }
-    })()
-    const stop = watchReadings(
-      companyId,
-      { role, locationIds: role === 'owner' ? [placeId] : locationIds },
-      (rows) => {
-        setReadings(rows.filter((reading) => reading.locationId === placeId))
-        setLoading(false)
-      },
-      () => setError('Cannot reach the database. Check the connection, then try again.'),
+  if (!place) {
+    return (
+      <Page title={loading ? 'Opening place' : 'Place not found'}>
+        <ErrorMessage text={error} />
+        {loading ? (
+          <Loading text="Getting readings" />
+        ) : (
+          <Empty text="This place was removed, or it is not on your list.">
+            <Link className="button" to="/">
+              Go to Home
+            </Link>
+          </Empty>
+        )}
+      </Page>
     )
-    return () => {
-      cancel = true
-      stop()
-    }
-  }, [user?.companyId, user?.role, user?.locationIds, placeId])
+  }
 
-  const stored = records[0]
-  const food = stored ? findFoodIn(foods, stored.foodKey) : undefined
-  const latest = place ? shownReading(place, readings) : null
-  const ordered = readings
-    .filter((reading) => withinWindow(reading.savedAt, window, from, to))
-    .slice()
-    .sort((a, b) => a.savedAt - b.savedAt)
-  const hasMap = place?.latitude !== null && place?.longitude !== null
-  const filters: Filter[] = hasMap
-    ? ['overview', 'chart', 'readings', 'map']
-    : ['overview', 'chart', 'readings']
-
-  const temperatures = ordered.map((reading) => ({
-    label: clock(reading.savedAt),
-    value: reading.temperature,
-    tone:
-      stored && food
-        ? judgeValue(
-            reading.temperature,
-            stored.confirmedRange.tempMin,
-            stored.confirmedRange.tempMax,
-            food.safe.tempMin,
-            food.safe.tempMax,
-          )
-        : undefined,
-  }))
-  const humidities = ordered.map((reading) => ({
-    label: clock(reading.savedAt),
-    value: reading.humidity,
-    tone:
-      stored && food
-        ? judgeValue(
-            reading.humidity,
-            stored.confirmedRange.humidityMin,
-            stored.confirmedRange.humidityMax,
-            food.safe.humidityMin,
-            food.safe.humidityMax,
-          )
-        : undefined,
-  }))
+  const latest = shownReading(place, readings)
+  const here = readings.filter((reading) => reading.locationId === place.id)
+  const stored = records.filter((record) => record.locationId === place.id)
+  const assigned = people.filter((person) => person.role !== 'owner' && person.locationIds.includes(place.id))
+  const openAlerts = alerts.filter((alert) => alert.locationId === place.id && alert.status !== 'closed').length
+  const hasPin = place.latitude !== null && place.longitude !== null
 
   return (
-    <main className="home-page">
-      <header className="home-header">
-        <Brand />
-        <Link className="header-back" to="/">Back</Link>
-      </header>
-      <section className="panel">
-        <PageTitle kind="pin">{place?.name ?? 'Place'}</PageTitle>
-        <p className="subtitle">
-          {place ? TYPE_LABELS[place.type] : 'Details'} for this place. Choose one view.
-        </p>
-        <div className="preset-row">
-          {filters.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={filter === item ? 'status-card active' : 'status-card'}
-              onClick={() => setFilter(item)}
-            >
-              {item === 'overview' ? 'Overview' : item === 'chart' ? 'Chart' : item === 'readings' ? 'Readings' : 'Map'}
-            </button>
-          ))}
-        </div>
-        <ErrorMessage text={error} />
-        {loading ? <Loading /> : null}
-        {!loading && !place ? <Empty text="This place is not on your list." /> : null}
-        {place && filter === 'overview' ? (
-          <div className="place-card">
-            {latest ? (
-              <p>
-                <span className={`severity severity-${latest.outcome}`}>{latest.outcome}</span>
-                {latest.temperature}°C · {latest.humidity}% humidity · light {latest.light} ·{' '}
-                {sourceLabel(latest.source)}
-              </p>
-            ) : (
-              <p className="tone-waiting">No reading yet.</p>
-            )}
-            {stored && food ? (
-              <p>
-                {food.name}, {stored.quantity} kg. Saved range {rangeText(stored.confirmedRange)}. Safe
-                limit {rangeText(food.safe)}.
-              </p>
-            ) : (
-              <p>
-                No food stored here.{' '}
-                {user?.role === 'owner' ? <Link to="/food">Add food</Link> : null}
-              </p>
-            )}
-            {latest ? <p>{readingReason(latest, records, place.name, foods)}</p> : null}
-            {place.type === 'truck' ? (
-              <p>The map follows this truck from the latest position.</p>
+    <Page
+      title={place.name}
+      intro={TYPE_LABEL[place.type]}
+      actions={
+        <>
+          <Link className="button button-quiet" to={`/report?place=${place.id}`}>
+            Report
+          </Link>
+          <Link className="button" to={`/alerts?place=${place.id}`}>
+            {openAlerts === 1 ? '1 open alert' : `${openAlerts} open alerts`}
+          </Link>
+        </>
+      }
+    >
+      <ErrorMessage text={error} />
+      <section className="surface">
+        {latest ? (
+          <>
+            <dl className="facts">
+              <div>
+                <dt>Now</dt>
+                <dd>
+                  <Badge tone={latest.outcome} />
+                </dd>
+              </div>
+              <div>
+                <dt>Temperature</dt>
+                <dd>{latest.temperature}°C</dd>
+              </div>
+              <div>
+                <dt>Humidity</dt>
+                <dd>{latest.humidity}%</dd>
+              </div>
+              <div>
+                <dt>Light</dt>
+                <dd>{latest.light} lux</dd>
+              </div>
+              <div>
+                <dt>{isOffline(latest.savedAt) ? 'Offline, last read' : 'Last read'}</dt>
+                <dd>{ago(latest.savedAt)}</dd>
+              </div>
+            </dl>
+            <p style={{ marginTop: 18 }}>{readingReason(latest, records, place.name, foods)}</p>
+          </>
+        ) : (
+          <Empty text="No reading yet. It appears here as soon as the sensor sends one.">
+            {user?.role === 'owner' ? (
+              <Link className="button button-quiet" to={`/simulator?place=${place.id}`}>
+                Send a practice reading
+              </Link>
             ) : null}
-          </div>
-        ) : null}
-        {place && filter === 'chart' ? (
-          <>
-            <ColorKey />
-            <form className="place-form">
-              <label>
-                Time
-                <select value={window} onChange={(event) => setWindow(event.target.value as TimeWindow)}>
-                  <option value="all">All</option>
-                  <option value="day">Last 24 hours</option>
-                  <option value="week">Last 7 days</option>
-                  <option value="custom">Custom</option>
-                </select>
-              </label>
-              {window === 'custom' ? (
-                <>
-                  <label>
-                    From
-                    <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-                  </label>
-                  <label>
-                    To
-                    <input type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-                  </label>
-                </>
-              ) : null}
-            </form>
-            {temperatures.length === 0 ? <Empty text="No readings for this place yet." /> : null}
-            {temperatures.length > 0 ? (
-              <>
-                <h2 className="section-title">Temperature</h2>
-                <div className="chart-wrap">
-                  <TemperatureChart
-                    label="Temperature chart"
-                    points={temperatures}
-                    low={stored?.confirmedRange.tempMin}
-                    high={stored?.confirmedRange.tempMax}
-                    safeLow={food?.safe.tempMin}
-                    safeHigh={food?.safe.tempMax}
-                  />
-                </div>
-                <h2 className="section-title">Humidity</h2>
-                <div className="chart-wrap">
-                  <TemperatureChart
-                    label="Humidity chart"
-                    points={humidities}
-                    low={stored?.confirmedRange.humidityMin}
-                    high={stored?.confirmedRange.humidityMax}
-                    safeLow={food?.safe.humidityMin}
-                    safeHigh={food?.safe.humidityMax}
-                  />
-                </div>
-              </>
-            ) : null}
-          </>
-        ) : null}
-        {place && filter === 'readings' ? (
-          <>
-            {ordered.length === 0 ? <Empty text="No readings for this place yet." /> : null}
-            <ul className="place-list">
-              {ordered
-                .slice()
-                .reverse()
-                .map((reading) => (
-                  <li key={reading.id} className="place-card">
-                    <strong>
-                      <span className={`severity severity-${reading.outcome}`}>{reading.outcome}</span>
-                      {when(reading.savedAt)}
-                    </strong>
-                    <span className="place-type">
-                      {reading.temperature}°C · {reading.humidity}% · light {reading.light} ·{' '}
-                      {sourceLabel(reading.source)}
-                    </span>
-                  </li>
-                ))}
-            </ul>
-          </>
-        ) : null}
-        {place && filter === 'map' && place.latitude !== null && place.longitude !== null ? (
-          <>
-            <p className="subtitle">
-              This pin is the latest saved position. A GPS tracker later will move the same pin.
-            </p>
-            <MapContainer
-              center={[place.latitude, place.longitude]}
-              zoom={13}
-              className="map-frame"
-            >
-              <TileLayer
-                attribution="&copy; OpenStreetMap"
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              />
-              <CircleMarker
-                center={[place.latitude, place.longitude]}
-                radius={10}
-                pathOptions={{ color: '#0e7490', fillColor: '#0e7490', fillOpacity: 0.9 }}
-              />
-            </MapContainer>
-          </>
-        ) : null}
+          </Empty>
+        )}
       </section>
-    </main>
+      <div className={hasPin ? 'split' : undefined}>
+        <section className="surface">
+          <h2>Stored here</h2>
+          {stored.length === 0 ? (
+            <Empty text="No food is stored here, so readings cannot raise an alert.">
+              {user?.role === 'owner' ? (
+                <Link className="button button-quiet" to="/food">
+                  Add food
+                </Link>
+              ) : null}
+            </Empty>
+          ) : null}
+          <ul className="rows">
+            {stored.map((record) => {
+              const food = findFoodIn(foods, record.foodKey)
+              return (
+                <li key={record.id}>
+                  <div>
+                    <h3>{food?.name ?? 'Food'}</h3>
+                    <p>Saved range: {rangeText(record.confirmedRange)}</p>
+                    {food ? <p className="quiet">Safe limit: {rangeText(food.safe)}</p> : null}
+                  </div>
+                  <strong>{record.quantity} kg</strong>
+                </li>
+              )
+            })}
+          </ul>
+          {user?.role === 'owner' ? (
+            <p className="quiet" style={{ marginTop: 18 }}>
+              {assigned.length === 0
+                ? 'Nobody is assigned here yet. '
+                : `Assigned: ${assigned.map((person) => `${person.name} (${ROLE_LABEL[person.role]})`).join(', ')}. `}
+              <Link to="/team">Change the team</Link>
+            </p>
+          ) : null}
+        </section>
+        {hasPin ? (
+          <PlaceMap small pins={[{ id: place.id, name: place.name, latitude: place.latitude!, longitude: place.longitude!, tone: latest?.outcome ?? 'waiting' }]} />
+        ) : null}
+      </div>
+      {here.length > 0 ? (
+        <>
+          <ReadingCharts readings={here} {...rangesAt(place.id, records, foods)} />
+          <section className="surface">
+            <h2>Latest readings</h2>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th className="number">Temperature</th>
+                    <th className="number">Humidity</th>
+                    <th>Result</th>
+                    <th>From</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {here.slice(0, 12).map((reading) => (
+                    <tr key={reading.id}>
+                      <td className="nowrap">{when(reading.savedAt)}</td>
+                      <td className="number">{reading.temperature}°C</td>
+                      <td className="number">{reading.humidity}%</td>
+                      <td>
+                        <Badge tone={reading.outcome} />
+                      </td>
+                      <td>{sourceLabel(reading.source)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      ) : null}
+    </Page>
   )
 }

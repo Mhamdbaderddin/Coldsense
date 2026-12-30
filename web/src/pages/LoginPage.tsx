@@ -1,9 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { REMOVED_ACCOUNT, login, useSession } from '../auth/session'
-import { publicUrl } from '../lib/publicUrl'
-import { AuthArt } from '../ui/AuthArt'
-import { Brand } from '../ui/Brand'
+import { AuthLayout } from '../ui/AuthArt'
+import { ErrorMessage } from '../ui/Status'
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -13,10 +12,13 @@ export function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [working, setWorking] = useState(false)
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
+    setWorking(true)
     const result = await login(email, password)
+    setWorking(false)
     if (!result.ok) {
       setError(result.error)
       return
@@ -25,17 +27,14 @@ export function LoginPage() {
   }
 
   return (
-    <main className="auth-page">
-      <AuthArt>
-      <form className="auth-card" onSubmit={handleSubmit} noValidate>
-        <img className="cold-box emoji-pop" src={publicUrl('emoji/ice.png')} alt="" />
-        <Brand />
-        <h1>Log in</h1>
-        <p className="subtitle">Staff, drivers, and the owner use this same page.</p>
+    <AuthLayout
+      title="Log in"
+      intro="Owners, warehouse staff and drivers all log in here."
+      onSubmit={handleSubmit}
+    >
 
-        {notice ? <p className="form-success">{notice}</p> : null}
-        {removed ? <p className="form-error">{REMOVED_ACCOUNT}</p> : null}
-        {!removed && error ? <p className="form-error">{error}</p> : null}
+        {notice ? <p className="message message-ok">{notice}</p> : null}
+        <ErrorMessage text={removed ? REMOVED_ACCOUNT : error} />
 
         <label>
           Email
@@ -59,14 +58,14 @@ export function LoginPage() {
           />
         </label>
 
-        <button type="submit">Log in</button>
+        <button type="submit" className="button" disabled={working}>
+          {working ? 'Logging in' : 'Log in'}
+        </button>
 
         <p className="auth-links">
-          <Link to="/forgot-password">Forgot password?</Link>
+          <Link to="/forgot-password">I forgot my password</Link>
           <Link to="/register">Create an owner account</Link>
         </p>
-      </form>
-      </AuthArt>
-    </main>
+    </AuthLayout>
   )
 }

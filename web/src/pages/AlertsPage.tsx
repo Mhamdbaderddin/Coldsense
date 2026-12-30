@@ -1,128 +1,116 @@
-import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import {
-  correctiveAction,
-  shelfLifeText,
-  shelfMinutesLeft,
-} from '../alerts/severity'
-import { useSession, type UserRole } from '../auth/session'
-import { Brand } from '../ui/Brand'
-import { PageTitle } from '../ui/NavIcon'
+import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { askAi } from '../ai/assistant'
+import { correctiveAction, shelfLifeText, shelfMinutesLeft } from '../alerts/severity'
+import { useCompany } from '../data/useCompany'
 import { findFoodIn, type FoodItem } from '../food/catalog'
-import { useFoodTypes } from '../food/types'
-import { listStorage, type StorageRecord } from '../food/storage'
-import { listLocations, type LocationRecord } from '../locations/locations'
-import { listAlerts, type AlertRecord } from '../readings/readings'
+import type { StorageRecord } from '../food/storage'
+import { closeAlert, type AlertRecord } from '../readings/readings'
+import { ConfirmBox } from '../ui/Confirm'
+import { useNotice } from '../ui/Notice'
+import { Badge, Page } from '../ui/Page'
+import { ALERTS_CHANGED } from '../ui/SideMenu'
 import { Empty, ErrorMessage, Loading } from '../ui/Status'
+import { when } from '../ui/labels'
 
-function visible(locationId: string, role: UserRole, locationIds: string[]) {
-  return role === 'owner' || locationIds.includes(locationId)
-}
-
-function when(ms: number): string {
-  if (!ms) {
-    return 'Just now'
-  }
-  return new Date(ms).toLocaleString()
-}
-
-function linesFor(
-  alert: AlertRecord,
-  records: StorageRecord[],
-  foods: FoodItem[],
-): { action: string; shelfLife: string } {
+function linesFor(alert: AlertRecord, records: StorageRecord[], foods: FoodItem[]) {
   const stored = records.find(
     (record) => record.locationId === alert.locationId && record.foodKey === alert.foodKey,
   )
   const food = stored ? findFoodIn(foods, stored.foodKey) : undefined
-  const confirmed = stored?.confirmedRange
-  if (!confirmed || !food) {
+  if (!stored || !food || alert.temperature === null || alert.humidity === null) {
     return { action: alert.action, shelfLife: alert.shelfLife }
   }
   const reading = { temperature: alert.temperature, humidity: alert.humidity }
   return {
-    action: alert.action || correctiveAction(reading, confirmed),
+    action: alert.action || correctiveAction(reading, stored.confirmedRange),
     shelfLife: shelfLifeText(
-      shelfMinutesLeft({
-        foodKey: alert.foodKey,
-        alertAt: alert.savedAt || Date.now(),
-        now: Date.now(),
-      }),
+      shelfMinutesLeft({ foodKey: alert.foodKey, alertAt: alert.savedAt || Date.now(), now: Date.now() }),
     ),
   }
 }
 
-export function AlertsPage() {
-  const { user } = useSession()
-  const foods = useFoodTypes(user?.companyId)
-  const [searchParams, setSearchParams] = useSearchParams()
-  const requestedPlace = searchParams.get('place') ?? ''
-  const [places, setPlaces] = useState<LocationRecord[]>([])
-  const [records, setRecords] = useState<StorageRecord[]>([])
-  const [alerts, setAlerts] = useState<AlertRecord[]>([])
-  const [placeId, setPlaceId] = useState('all')
+function Explanation({ alert }: { alert: AlertRecord }) {
+  const [text, setText] = useState(alert.aiExplanation)
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [working, setWorking] = useState(false)
 
-  useEffect(() => {
-    if (!user?.companyId) {
-      return
+  async function explain() {
+    setWorking(true)
+    setError('')
+    const result = await askAi({ mode: 'explain', alertId: alert.id })
+    setWorking(false)
+    if (result.ok) {
+      setText(result.text)
+    } else {
+      setError(result.error)
     }
-    const companyId = user.companyId
-    const role = user.role
-    const locationIds = user.locationIds
-    void (async () => {
-      setLoading(true)
-      try {
-        const viewer = { role, locationIds }
-        const [nextPlaces, nextRecords, nextAlerts] = await Promise.all([
-          listLocations(companyId, viewer),
-          listStorage(companyId, viewer),
-          listAlerts(companyId, viewer),
-        ])
-        const allowed = nextPlaces.filter((place) => visible(place.id, role, locationIds))
-        setPlaces(allowed)
-        setRecords(nextRecords.filter((record) => visible(record.locationId, role, locationIds)))
-        setAlerts(nextAlerts.filter((alert) => visible(alert.locationId, role, locationIds)))
-        setPlaceId(allowed.some((place) => place.id === requestedPlace) ? requestedPlace : 'all')
-        setError('')
-      } catch {
-        setError('Cannot reach the database. Check the connection, then try again.')
-      } finally {
-        setLoading(false)
-      }
-    })()
-  }, [user?.companyId, user?.role, user?.locationIds, requestedPlace])
-
-  const placeName = (id: string) => places.find((place) => place.id === id)?.name ?? 'Unknown place'
-  const shown = alerts.filter((alert) => placeId === 'all' || alert.locationId === placeId)
+  }
 
   return (
-    <main className="home-page">
-      <header className="home-header">
-        <Brand />
-        <Link className="header-back" to={requestedPlace ? `/?place=${requestedPlace}` : '/'}>Back</Link>
-      </header>
-      <section className="panel">
-        <PageTitle kind="alert">Alerts</PageTitle>
-        <p className="subtitle">
-          Each alert says what to check and how much time the rule still allows. The time is a rule,
-          not a lab measurement.
-        </p>
-        <ErrorMessage text={error} />
-        {loading ? <Loading /> : null}
-        {!loading && alerts.length === 0 ? <Empty text="No alerts." /> : null}
-        {alerts.length > 0 ? (
-          <form className="place-form">
+    <div className="wide" aria-live="polite">
+      {text ? (
+        <div className="ai-note">
+          <p>{text}</p>
+          <p className="quiet">Written by AI. It does not decide the alert level or whether food is safe.</p>
+        </div>
+      ) : (
+        <button type="button" className="button button-quiet button-small" disabled={working} onClick={() => void explain()}>
+          {working ? 'Looking at the readings' : 'Explain this alert'}
+        </button>
+      )}
+      <ErrorMessage text={error} />
+    </div>
+  )
+}
+
+export function AlertsPage() {
+  const { user, foods, places, records, alerts, error, loading, refresh } = useCompany()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [show, setShow] = useState<'new' | 'closed'>('new')
+  const [closing, setClosing] = useState<AlertRecord | null>(null)
+  const { show: notify, notice } = useNotice()
+
+  const asked = searchParams.get('place') ?? ''
+  const placeId = places.some((place) => place.id === asked) ? asked : 'all'
+  const placeName = (id: string) => places.find((place) => place.id === id)?.name ?? 'Unknown place'
+  const here = alerts.filter((alert) => placeId === 'all' || alert.locationId === placeId)
+  const shown = here.filter((alert) => alert.status === show)
+
+  async function confirmClose() {
+    if (!closing) {
+      return
+    }
+    const id = closing.id
+    setClosing(null)
+    const result = await closeAlert(id)
+    if (!result.ok) {
+      notify(result.error, 'error')
+      return
+    }
+    notify('Alert closed.')
+    window.dispatchEvent(new Event(ALERTS_CHANGED))
+    await refresh()
+  }
+
+  return (
+    <Page
+      title="Alerts"
+      intro="What went wrong, what to check, and how much time the rule still allows. The time is a rule, not a lab test."
+    >
+      <ErrorMessage text={error} />
+      {notice}
+      {loading ? <Loading text="Getting alerts" /> : null}
+      {!loading ? (
+        <>
+          <div className="filters">
             <label>
               Place
               <select
                 value={placeId}
-                onChange={(event) => {
-                  const next = event.target.value
-                  setPlaceId(next)
-                  setSearchParams(next === 'all' ? {} : { place: next })
-                }}
+                onChange={(event) =>
+                  setSearchParams(event.target.value === 'all' ? {} : { place: event.target.value })
+                }
               >
                 <option value="all">All places</option>
                 {places.map((place) => (
@@ -132,37 +120,75 @@ export function AlertsPage() {
                 ))}
               </select>
             </label>
-          </form>
-        ) : null}
-        {!loading && alerts.length > 0 && shown.length === 0 ? (
-          <Empty text="No alerts for this place." />
-        ) : null}
-        <ul className="place-list">
-          {shown.map((alert) => {
-            const detail = linesFor(alert, records, foods)
-            const foodName = findFoodIn(foods, alert.foodKey)?.name ?? alert.foodKey
-            return (
-              <li key={alert.id} className="place-row">
-                <span>
-                  <strong>
-                    <span className={`severity severity-${alert.severity}`}>{alert.severity}</span>
-                    {placeName(alert.locationId)} · {foodName}
-                  </strong>
-                  <span className="place-type">
-                    {alert.message} · {when(alert.savedAt)}
-                  </span>
-                  {detail.action ? <span className="place-type">{detail.action}</span> : null}
-                  {alert.status === 'closed' ? (
-                    <span className="place-type">Closed</span>
-                  ) : detail.shelfLife ? (
-                    <span className="place-type">{detail.shelfLife}</span>
-                  ) : null}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      </section>
-    </main>
+            <div className="segments" style={{ alignSelf: 'end' }}>
+              <button type="button" aria-pressed={show === 'new'} onClick={() => setShow('new')}>
+                Open <b>{here.filter((alert) => alert.status === 'new').length}</b>
+              </button>
+              <button type="button" aria-pressed={show === 'closed'} onClick={() => setShow('closed')}>
+                Closed <b>{here.filter((alert) => alert.status === 'closed').length}</b>
+              </button>
+            </div>
+          </div>
+          <section className="surface">
+            {shown.length === 0 ? (
+              <Empty
+                text={
+                  show === 'new'
+                    ? 'No open alerts. A new one appears here as soon as a reading goes out of range.'
+                    : 'No closed alerts.'
+                }
+              />
+            ) : null}
+            <ul className="rows">
+              {shown.map((alert) => {
+                const detail = linesFor(alert, records, foods)
+                return (
+                  <li key={alert.id}>
+                    <div>
+                      <div className="row-title">
+                        <Badge tone={alert.severity} />
+                        <h2>{placeName(alert.locationId)}</h2>
+                        <span className="quiet">{when(alert.savedAt)}</span>
+                      </div>
+                      <p>{alert.message}</p>
+                      {detail.action ? (
+                        <p>
+                          <strong>What to check:</strong> {detail.action}
+                        </p>
+                      ) : null}
+                      {alert.status !== 'closed' && detail.shelfLife ? (
+                        <p>
+                          <strong>Time left:</strong> {detail.shelfLife}
+                        </p>
+                      ) : null}
+                    </div>
+                    {alert.status !== 'closed' && user?.role === 'owner' ? (
+                      <button type="button" className="button button-small" onClick={() => setClosing(alert)}>
+                        Close alert
+                      </button>
+                    ) : null}
+                    <Explanation alert={alert} />
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        </>
+      ) : null}
+      {closing ? (
+        <ConfirmBox
+          title={`Close the alert for ${placeName(closing.locationId)}?`}
+          detail={
+            closing.offline
+              ? 'This one comes back within minutes while the sensor is silent. Get the sensor sending again and it closes on its own.'
+              : 'Close it once someone has checked the place. The next reading out of range raises a new alert.'
+          }
+          confirmLabel="Close alert"
+          safe
+          onConfirm={() => void confirmClose()}
+          onCancel={() => setClosing(null)}
+        />
+      ) : null}
+    </Page>
   )
 }

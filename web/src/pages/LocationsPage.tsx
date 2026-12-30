@@ -5,31 +5,13 @@ import { listStorage, type StorageRecord } from '../food/storage'
 import { listLocations, removeLocation, saveLocation, type LocationRecord, type LocationType } from '../locations/locations'
 import { PlacePicker } from '../locations/PlacePicker'
 import { ConfirmBox } from '../ui/Confirm'
-import { Brand } from '../ui/Brand'
-import { PageTitle } from '../ui/NavIcon'
-import { isOffline, lastReadingLine } from '../readings/freshness'
+import { isOffline } from '../readings/freshness'
+import { useNotice } from '../ui/Notice'
+import { Badge, Page, showForm } from '../ui/Page'
+import { ROLE_LABEL, TYPE_LABEL, ago } from '../ui/labels'
 import { Empty, ErrorMessage, Loading } from '../ui/Status'
 import { listReadings, shownReading, type ReadingRecord } from '../readings/readings'
 import { listTeam, type TeamMember } from '../team/team'
-
-const TYPE_LABELS: Record<LocationType, string> = {
-  warehouse: 'Warehouse',
-  booth: 'Store',
-  truck: 'Truck',
-}
-
-const ROLE_LABELS = {
-  owner: 'Owner',
-  warehouseStaff: 'Warehouse staff',
-  driver: 'Driver',
-} as const
-
-const OUTCOME_LABEL = {
-  ok: 'OK',
-  minor: 'Minor',
-  critical: 'Critical',
-  'no-food': 'No food',
-} as const
 
 export function LocationsPage() {
   const { user } = useSession()
@@ -44,6 +26,7 @@ export function LocationsPage() {
   const [area, setArea] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pendingRemove, setPendingRemove] = useState<LocationRecord | null>(null)
+  const { show, notice } = useNotice()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
@@ -83,7 +66,7 @@ export function LocationsPage() {
     setLongitude(place.longitude === null ? '' : String(place.longitude))
     setArea(place.area)
     setError('')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    showForm('location-form')
   }
 
   function cancelEdit() {
@@ -115,9 +98,9 @@ export function LocationsPage() {
     })
     if (!result.ok) {
       setError(result.error)
-      window.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
+    show(editingId ? 'Changes saved.' : 'Place added.')
     cancelEdit()
     await refresh(user.companyId)
   }
@@ -136,6 +119,7 @@ export function LocationsPage() {
       cancelEdit()
     }
     setPendingRemove(null)
+    show('Place removed.')
     await refresh(user.companyId)
   }
 
@@ -144,36 +128,75 @@ export function LocationsPage() {
   }
 
   return (
-    <main className="home-page">
-      <header className="home-header">
-        <Brand />
-        <Link className="header-back" to="/">Back</Link>
-      </header>
-
-      <section className="panel">
-        <PageTitle kind="pin">Locations</PageTitle>
-        <p className="subtitle">Warehouses, stores, and trucks. Pick each one on the map.</p>
-
-        <ErrorMessage text={error} />
-
-        {editingId ? <p className="form-success">Editing this place.</p> : null}
-        <form id="location-form" className="place-form" onSubmit={handleSubmit}>
+    <Page title="Places" intro="The warehouses, stores and trucks that ColdSense watches.">
+      {notice}
+      <div className="split">
+        <section className="surface">
+          <h2>Your places</h2>
+          {loading ? <Loading text="Getting your places" /> : null}
+          {!loading && places.length === 0 ? (
+            <Empty text="No places yet. Add the first one with the form on this page." />
+          ) : null}
+          <ul className="rows">
+            {places.map((place) => {
+              const reading = shownReading(place, readings)
+              const hasFood = records.some((record) => record.locationId === place.id)
+              const team = people
+                .filter((person) => person.role !== 'owner' && person.locationIds.includes(place.id))
+                .map((person) => `${person.name} (${ROLE_LABEL[person.role]})`)
+                .join(', ')
+              return (
+                <li key={place.id}>
+                  <div>
+                    <div className="row-title">
+                      <Badge tone={reading?.outcome ?? (hasFood ? 'waiting' : 'no-food')} />
+                      <h3>
+                        <Link to={`/place/${place.id}`}>{place.name}</Link>
+                      </h3>
+                    </div>
+                    <p>
+                      {TYPE_LABEL[place.type]}
+                      {place.latitude === null ? ', no pin on the map yet' : ''}
+                    </p>
+                    <p>
+                      {reading
+                        ? `${reading.temperature}°C, ${reading.humidity}% humidity, ${isOffline(reading.savedAt) ? 'offline, read' : 'read'} ${ago(reading.savedAt)}`
+                        : 'No reading yet'}
+                    </p>
+                    <p className="quiet">{team ? `Assigned: ${team}` : 'Nobody assigned yet'}</p>
+                  </div>
+                  <div className="row-actions">
+                    {!hasFood ? (
+                      <Link className="button button-quiet button-small" to="/food">
+                        Add food
+                      </Link>
+                    ) : null}
+                    <button type="button" className="button button-quiet button-small" onClick={() => startEdit(place)}>
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-quiet button-small"
+                      onClick={() => setPendingRemove(place)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+        <form id="location-form" className="surface form" onSubmit={handleSubmit}>
+          <h2>{editingId ? 'Edit place' : 'Add a place'}</h2>
+          <ErrorMessage text={error} />
           <label>
             Name
-            <input
-              type="text"
-              name="name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
+            <input type="text" name="name" value={name} onChange={(event) => setName(event.target.value)} />
           </label>
           <label>
             Type
-            <select
-              name="type"
-              value={type}
-              onChange={(event) => setType(event.target.value as LocationType)}
-            >
+            <select name="type" value={type} onChange={(event) => setType(event.target.value as LocationType)}>
               <option value="warehouse">Warehouse</option>
               <option value="booth">Store</option>
               <option value="truck">Truck</option>
@@ -190,82 +213,25 @@ export function LocationsPage() {
             }}
           />
           <div className="row-actions">
-            <button type="submit">{editingId ? 'Save changes' : 'Add location'}</button>
+            <button type="submit" className="button">
+              {editingId ? 'Save changes' : 'Add place'}
+            </button>
             {editingId ? (
-              <button type="button" className="button-quiet" onClick={cancelEdit}>
+              <button type="button" className="button button-quiet" onClick={cancelEdit}>
                 Cancel
               </button>
             ) : null}
           </div>
         </form>
-
-        {loading ? <Loading /> : null}
-        {!loading && places.length === 0 ? <Empty text="No locations yet." /> : null}
-
-        <ul className="place-list">
-          {places.map((place) => {
-            const reading = shownReading(place, readings)
-            return (
-              <li key={place.id} className="place-card">
-              <span>
-                <strong>
-                  {reading ? (
-                    <span className={`severity severity-${reading.outcome}`}>
-                      {OUTCOME_LABEL[reading.outcome]}
-                    </span>
-                  ) : records.some((record) => record.locationId === place.id) ? (
-                    <span className="severity severity-no-food">No reading yet</span>
-                  ) : (
-                    <span className="severity severity-no-food">No food</span>
-                  )}
-                  {place.name}
-                  {reading && isOffline(reading.savedAt) ? <span className="offline"> Offline</span> : null}
-                </strong>
-                <span className="place-type">
-                  {reading
-                    ? `${reading.temperature}°C · ${reading.humidity}% humidity · ${lastReadingLine(reading.savedAt)}`
-                    : records.some((record) => record.locationId === place.id)
-                      ? 'No reading yet'
-                      : 'No food stored here yet.'}
-                </span>
-                <span className="place-type">
-                  {TYPE_LABELS[place.type]}
-                  {place.area ? ` · ${place.area}` : ''}
-                </span>
-                <span className="place-type">
-                  {people
-                    .filter(
-                      (person) => person.role !== 'owner' && person.locationIds.includes(place.id),
-                    )
-                    .map((person) => `${person.name} · ${ROLE_LABELS[person.role]}`)
-                    .join(', ') || 'Nobody assigned yet.'}
-                </span>
-              </span>
-              <span className="row-actions">
-                {!records.some((record) => record.locationId === place.id) ? (
-                  <Link className="home-link" to="/food">
-                    Add food
-                  </Link>
-                ) : null}
-                <button type="button" className="button-quiet" onClick={() => startEdit(place)}>
-                  Edit
-                </button>
-                <button type="button" className="button-quiet" onClick={() => setPendingRemove(place)}>
-                  Remove
-                </button>
-              </span>
-              </li>
-            )
-          })}
-        </ul>
-        {pendingRemove ? (
-          <ConfirmBox
-            title={`Remove ${pendingRemove.name}?`}
-            onConfirm={() => void confirmRemove()}
-            onCancel={() => setPendingRemove(null)}
-          />
-        ) : null}
-      </section>
-    </main>
+      </div>
+      {pendingRemove ? (
+        <ConfirmBox
+          title={`Remove ${pendingRemove.name}?`}
+          detail="It disappears from the map, the charts and your team's lists."
+          onConfirm={() => void confirmRemove()}
+          onCancel={() => setPendingRemove(null)}
+        />
+      ) : null}
+    </Page>
   )
 }

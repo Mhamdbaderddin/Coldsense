@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleMarker, MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { TONE_COLOR } from '../ui/labels'
 import 'leaflet/dist/leaflet.css'
 
 type Hit = { label: string; lat: number; lng: number; area: string }
@@ -191,71 +192,65 @@ export function PlacePicker({
       <div className="picker-search">
         <label>
           City or village
-          <span className="clear-wrap">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Tripoli"
-              autoComplete="off"
-            />
-            {query ? (
-              <button
-                type="button"
-                className="clear-x"
-                aria-label="Clear search"
-                onClick={() => {
-                  setQuery('')
-                  setHits([])
-                  setSearchError('')
-                }}
-              >
-                ×
-              </button>
-            ) : null}
-          </span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              if (!event.target.value) {
+                setHits([])
+                setSearchError('')
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void runSearch(query)
+              }
+            }}
+            placeholder="Tripoli"
+            autoComplete="off"
+          />
         </label>
-        <button type="button" className="button-quiet picker-go" disabled={searching} onClick={() => void runSearch(query)}>
-          {searching ? 'Searching...' : 'Search'}
+        <button type="button" className="button button-quiet" disabled={searching} onClick={() => void runSearch(query)}>
+          {searching ? 'Searching' : 'Search'}
         </button>
       </div>
-      <button type="button" className="button-quiet locate-btn" onClick={useMyLocation}>
-        Use my location
-      </button>
-      {searchError ? <p className="place-type">{searchError}</p> : null}
+      {searchError ? <p className="quiet">{searchError}</p> : null}
       {hits.length > 0 ? (
-        <ul className="hit-list">
+        <ul className="hits">
           {hits.map((hit) => (
             <li key={`${hit.lat}-${hit.lng}`}>
-              <button type="button" className="button-quiet" onClick={() => void choose(hit.lat, hit.lng, hit.area)}>
+              <button type="button" onClick={() => void choose(hit.lat, hit.lng, hit.area)}>
                 {hit.label}
               </button>
             </li>
           ))}
         </ul>
       ) : null}
-      <MapContainer center={center} zoom={latitude === null ? 8 : 13} className="map-frame map-picker">
-        <TileLayer
-          attribution="&copy; OpenStreetMap"
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+      <button type="button" className="button button-quiet button-small" onClick={useMyLocation}>
+        Use my location
+      </button>
+      <MapContainer center={center} zoom={latitude === null ? 8 : 13} className="map map-small">
+        <TileLayer attribution="&copy; OpenStreetMap" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
         <ClickCatch onPick={(lat, lng) => void choose(lat, lng)} />
         {latitude !== null && longitude !== null ? (
           <>
             <MoveTo lat={latitude} lng={longitude} />
             <CircleMarker
               center={[latitude, longitude]}
-              radius={10}
-              pathOptions={{ color: '#0e7490', fillColor: '#0e7490', fillOpacity: 0.9 }}
+              radius={11}
+              pathOptions={{ color: '#ffffff', weight: 3, fillColor: TONE_COLOR.waiting, fillOpacity: 1 }}
             />
           </>
         ) : null}
       </MapContainer>
-      <p className="place-type">
+      <p className="quiet">
         {area
           ? `Near ${area}. Click the map to move the pin.`
           : latitude !== null && longitude !== null
             ? 'Pin set. Click the map to move it.'
-            : 'Search a city or village in Lebanon, or press Use my location.'}
+            : 'Search, use your location, or click the map to set the pin.'}
       </p>
     </div>
   )

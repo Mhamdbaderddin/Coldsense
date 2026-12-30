@@ -7,7 +7,7 @@ export function Notice({ text, tone = 'success' }: { text: string; tone?: Tone }
     return null
   }
   return (
-    <p className={tone === 'error' ? 'form-error notice' : 'saved-popup'} role="status">
+    <p className={tone === 'error' ? 'message message-error' : 'toast'} role="status">
       {text}
     </p>
   )
@@ -24,7 +24,7 @@ export function useNotice() {
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  function show(text: string, tone: Tone = 'success', ms = tone === 'success' ? 2000 : 5000) {
+  function show(text: string, tone: Tone = 'success', ms = tone === 'success' ? 3500 : 6000) {
     setNotice({ text, tone, id: Date.now(), ms })
   }
 

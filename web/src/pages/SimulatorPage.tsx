@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { findFoodIn, rangeText } from '../food/catalog'
 import { useFoodTypes } from '../food/types'
 import { listStorage, type StorageRecord } from '../food/storage'
@@ -7,15 +7,15 @@ import { listLocations, type LocationRecord } from '../locations/locations'
 import { sendPracticeReading } from '../readings/readings'
 import { sampleReading, dryReading, describeProblem, judgeFoods } from '../alerts/severity'
 import { useSession, type UserRole } from '../auth/session'
-import { Brand } from '../ui/Brand'
-import { PageTitle } from '../ui/NavIcon'
-import { ErrorMessage, Loading } from '../ui/Status'
+import { Badge, Page } from '../ui/Page'
+import { ALERTS_CHANGED } from '../ui/SideMenu'
+import { Empty, ErrorMessage, Loading } from '../ui/Status'
 
 const RESULT_TEXT = {
-  ok: 'Saved. The food is inside its range. No alert.',
-  minor: 'Saved. Minor alert: a little outside the saved range, still inside the safe limit.',
-  critical: 'Saved. Critical alert: outside the safe limit.',
-  'no-food': 'Saved. No food is stored here, so there is no alert.',
+  ok: 'Reading saved. Everything is in range, so there is no alert.',
+  minor: 'Reading saved. The database raised a Minor alert.',
+  critical: 'Reading saved. The database raised a Critical alert.',
+  'no-food': 'Reading saved. No food is stored here, so there is no alert.',
 } as const
 
 function visiblePlaces(places: LocationRecord[], role: UserRole, locationIds: string[]) {
@@ -27,7 +27,6 @@ function visiblePlaces(places: LocationRecord[], role: UserRole, locationIds: st
 
 export function SimulatorPage() {
   const { user } = useSession()
-  const navigate = useNavigate()
   const foods = useFoodTypes(user?.companyId)
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedPlace = searchParams.get('place') ?? ''
@@ -93,7 +92,7 @@ export function SimulatorPage() {
     setTemperature(String(sample.temperature))
     setHumidity(String(sample.humidity))
     setLight('200')
-  }, [locationId, records])
+  }, [locationId, records, foods])
 
   // Every hook above must run on every render, so this check comes after them.
   if (user && user.role !== 'owner') {
@@ -160,16 +159,12 @@ export function SimulatorPage() {
       return
     }
     const place = places.find((item) => item.id === locationId)
-    const foods = foodsHere()
     setSending(true)
     const result = await sendPracticeReading({
-      companyId: user.companyId,
       locationId,
-      placeName: place?.name ?? 'This place',
       temperature: Number(temperature),
       humidity: Number(humidity),
       light: Number(light),
-      foods,
       latitude:
         place && place.latitude !== null && place.longitude !== null
           ? Math.round((place.latitude + (moved ? 0.02 : 0)) * 1e5) / 1e5
@@ -187,6 +182,7 @@ export function SimulatorPage() {
     }
     setError('')
     setMessage(RESULT_TEXT[result.outcome])
+    window.dispatchEvent(new Event(ALERTS_CHANGED))
   }
 
   const preview = readingPreview()
@@ -215,7 +211,7 @@ export function SimulatorPage() {
       return {
         outcome: 'no-food',
         label: 'No food',
-        text: 'Sending saves the reading and does not create an alert.',
+        text: 'No food is stored here, so it raises no alert.',
       }
     }
     const reading = { temperature: temperatureNumber, humidity: humidityNumber }
@@ -224,7 +220,7 @@ export function SimulatorPage() {
       return {
         outcome: 'ok',
         label: 'OK',
-        text: 'Inside the saved range. Sending does not create an alert.',
+        text: 'Inside the saved range, so it raises no alert.',
       }
     }
     const place = places.find((item) => item.id === locationId)
@@ -241,127 +237,122 @@ export function SimulatorPage() {
     }
   }
 
+  const here = foodsHere()[0]
+  const place = places.find((item) => item.id === locationId)
+
   return (
-    <main className="home-page">
-      <header className="home-header">
-        <Brand />
-        <button
-          type="button"
-          className="header-back"
-          onClick={() => {
-            if (window.history.length > 1) {
-              navigate(-1)
-              return
-            }
-            navigate(requestedPlace ? `/?place=${requestedPlace}` : '/')
-          }}
-        >
-          Back
-        </button>
-      </header>
-      <section className="panel">
-        <PageTitle kind="sensor">Practice sensor</PageTitle>
-        <p className="subtitle">
-          This page stands in for the device until it is connected. Use a preset to test a result
-          without typing numbers. The real device will send its own temperature, humidity, and light.
-        </p>
-        <ErrorMessage text={error} />
-        {message ? <p className="form-success">{message}</p> : null}
-        {loading ? <Loading /> : null}
-        {!loading && places.length === 0 ? <p>Add a location before sending a reading.</p> : null}
-        {places.length > 0 ? (
-          <form className="place-form" onSubmit={handleSubmit}>
+    <Page
+      title="Practice sensor"
+      intro="Send a reading as if a sensor had sent it, to see what ColdSense does. It is saved as practice data and never touches a real sensor."
+    >
+      {loading ? <Loading text="Getting your places" /> : null}
+      {!loading && places.length === 0 ? (
+        <Empty text="A practice reading needs a place to come from.">
+          <Link className="button" to="/locations">
+            Add a place
+          </Link>
+        </Empty>
+      ) : null}
+      {places.length > 0 ? (
+        <div className="split split-even">
+          <form className="surface form" onSubmit={handleSubmit}>
             <label>
-              Location
+              Place
               <select
                 value={locationId}
                 onChange={(event) => {
                   const next = event.target.value
                   setLocationId(next)
+                  setMessage('')
                   setSearchParams(next ? { place: next } : {})
                 }}
               >
-                {places.map((place) => (
-                  <option key={place.id} value={place.id}>
-                    {place.name}
+                {places.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
                   </option>
                 ))}
               </select>
             </label>
-            {foodsHere()[0] ? (
-              <p className="place-type">
-                Saved range: {rangeText(foodsHere()[0].confirmed)}. Safe limit:{' '}
-                {rangeText(foodsHere()[0].safe)}.
-              </p>
-            ) : null}
-            <div className="preset-row">
-              <button type="button" className="button-quiet" onClick={() => fill('normal')}>
+            <div className="segments" role="group" aria-label="Fill in an example">
+              <button type="button" onClick={() => fill('normal')}>
                 Normal
               </button>
-              <button type="button" className="button-quiet" onClick={() => fill('minor')}>
+              <button type="button" onClick={() => fill('minor')}>
                 A bit warm
               </button>
-              <button type="button" className="button-quiet" onClick={() => fill('critical')}>
+              <button type="button" onClick={() => fill('critical')}>
                 Too hot
               </button>
-              <button type="button" className="button-quiet" onClick={fillDry}>
+              <button type="button" onClick={fillDry}>
                 Too dry
               </button>
-              <button
-                type="button"
-                className="button-quiet"
-                onClick={() => {
-                  setMoved((value) => !value)
-                  setMessage('')
-                }}
-              >
-                {moved ? 'Truck moved: on' : 'Truck moved'}
-              </button>
             </div>
-            <p className="place-type">
-              Normal stays inside the saved range. A bit warm is Minor. Too hot is Critical. Too dry
-              checks humidity. Light is stored for the chart and does not raise an alert.
-            </p>
-            <label>
-              Temperature °C
-              <input
-                type="number"
-                step="0.1"
-                value={temperature}
-                onChange={(event) => setTemperature(event.target.value)}
-              />
-            </label>
-            <label>
-              Humidity %
-              <input
-                type="number"
-                step="0.1"
-                value={humidity}
-                onChange={(event) => setHumidity(event.target.value)}
-              />
-            </label>
-            <label>
-              Light
-              <input
-                type="number"
-                step="1"
-                min="0"
-                value={light}
-                onChange={(event) => setLight(event.target.value)}
-              />
-            </label>
+            <div className="pair">
+              <label>
+                Temperature °C
+                <input
+                  type="number"
+                  step="0.1"
+                  value={temperature}
+                  onChange={(event) => setTemperature(event.target.value)}
+                />
+              </label>
+              <label>
+                Humidity %
+                <input
+                  type="number"
+                  step="0.1"
+                  value={humidity}
+                  onChange={(event) => setHumidity(event.target.value)}
+                />
+              </label>
+              <label>
+                Light in lux
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={light}
+                  onChange={(event) => setLight(event.target.value)}
+                />
+              </label>
+            </div>
+            {place?.type === 'truck' && place.latitude !== null ? (
+              <label className="choice">
+                <input type="checkbox" checked={moved} onChange={(event) => setMoved(event.target.checked)} />
+                Move the truck about 3 km
+              </label>
+            ) : null}
+            <button type="submit" className="button" disabled={sending}>
+              {sending ? 'Sending' : 'Send reading'}
+            </button>
+          </form>
+          <section className="surface form" aria-live="polite">
+            <h2>What this reading means</h2>
             <p>
               {preview.label ? (
-                <span className={`severity severity-${preview.outcome}`}>{preview.label}</span>
+                <>
+                  <Badge tone={preview.outcome} />{' '}
+                </>
               ) : null}
               {preview.text}
             </p>
-            <button type="submit" disabled={sending}>
-              {sending ? 'Sending...' : 'Send reading'}
-            </button>
-          </form>
-        ) : null}
-      </section>
-    </main>
+            {here ? (
+              <p className="quiet">
+                {here.foodName}. Saved range: {rangeText(here.confirmed)}. Safe limit: {rangeText(here.safe)}.
+              </p>
+            ) : null}
+            <p className="quiet">Light is saved for the charts. It never raises an alert.</p>
+            <ErrorMessage text={error} />
+            {message ? (
+              <p className="message message-ok">
+                {message} <Link to={`/alerts?place=${locationId}`}>See alerts</Link>
+              </p>
+            ) : null}
+          </section>
+        </div>
+      ) : null}
+    </Page>
   )
 }

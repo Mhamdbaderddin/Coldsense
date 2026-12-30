@@ -4,23 +4,17 @@ import { useSession } from '../auth/session'
 import { listLocations, type LocationRecord } from '../locations/locations'
 import { listReadings, shownReading, type ReadingRecord } from '../readings/readings'
 import { ConfirmBox } from '../ui/Confirm'
-import { Brand } from '../ui/Brand'
-import { PageTitle } from '../ui/NavIcon'
+import { useNotice } from '../ui/Notice'
+import { Page } from '../ui/Page'
+import { ROLE_LABEL, TONE_LABEL } from '../ui/labels'
 import { ErrorMessage, Loading } from '../ui/Status'
 import { createTeamMember, listTeam, removeTeamMember, updateTeamMember, type TeamMember } from '../team/team'
-
-const ROLE_LABELS = {
-  owner: 'Owner',
-  warehouseStaff: 'Warehouse staff',
-  driver: 'Driver',
-} as const
 
 const DRAFT_KEY = 'coldsense-team-draft'
 
 type TeamDraft = {
   name: string
   email: string
-  password: string
   role: 'warehouseStaff' | 'driver'
   selectedIds: string[]
 }
@@ -35,7 +29,6 @@ function readDraft(): TeamDraft | null {
     return {
       name: typeof draft.name === 'string' ? draft.name : '',
       email: typeof draft.email === 'string' ? draft.email : '',
-      password: typeof draft.password === 'string' ? draft.password : '',
       role: draft.role === 'driver' ? 'driver' : 'warehouseStaff',
       selectedIds: Array.isArray(draft.selectedIds)
         ? draft.selectedIds.filter((id): id is string => typeof id === 'string')
@@ -46,13 +39,6 @@ function readDraft(): TeamDraft | null {
   }
 }
 
-const OUTCOME_LABEL = {
-  ok: 'OK',
-  minor: 'Minor',
-  critical: 'Critical',
-  'no-food': 'No food',
-} as const
-
 export function TeamPage() {
   const { user } = useSession()
   const [places, setPlaces] = useState<LocationRecord[]>([])
@@ -60,7 +46,7 @@ export function TeamPage() {
   const [readings, setReadings] = useState<ReadingRecord[]>([])
   const [name, setName] = useState(() => readDraft()?.name ?? '')
   const [email, setEmail] = useState(() => readDraft()?.email ?? '')
-  const [password, setPassword] = useState(() => readDraft()?.password ?? '')
+  const [password, setPassword] = useState('')
   const [role, setRole] = useState<'warehouseStaff' | 'driver'>(() => readDraft()?.role ?? 'warehouseStaff')
   const [selectedIds, setSelectedIds] = useState<string[]>(() => readDraft()?.selectedIds ?? [])
   const [movingId, setMovingId] = useState<string | null>(null)
@@ -69,6 +55,7 @@ export function TeamPage() {
   const [pendingRemove, setPendingRemove] = useState<TeamMember | null>(null)
   const [saving, setSaving] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const { show, notice } = useNotice()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
@@ -99,9 +86,9 @@ export function TeamPage() {
   }, [user?.companyId, user?.role])
 
   useEffect(() => {
-    const draft: TeamDraft = { name, email, password, role, selectedIds }
+    const draft: TeamDraft = { name, email, role, selectedIds }
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft))
-  }, [name, email, password, role, selectedIds])
+  }, [name, email, role, selectedIds])
 
   if (user && user.role !== 'owner') {
     return <Navigate to="/" replace />
@@ -142,6 +129,7 @@ export function TeamPage() {
       }
       return
     }
+    show(`${name.trim()} can now log in.`)
     setName('')
     setEmail('')
     setPassword('')
@@ -176,6 +164,7 @@ export function TeamPage() {
       setPendingRemove(null)
       return
     }
+    show(`${pendingRemove.name} was removed.`)
     setPendingRemove(null)
     setError('')
     if (user?.companyId) {
@@ -199,12 +188,12 @@ export function TeamPage() {
     setMovingId(null)
     setMoveIds([])
     setError('')
+    show('Places saved.')
     if (user?.companyId) {
       await refresh(user.companyId)
     }
   }
 
-  const choices = role === 'driver' ? places.filter((place) => place.type === 'truck') : places
   function truckDriver(truckId: string | undefined, exceptId?: string) {
     if (!truckId) {
       return undefined
@@ -216,36 +205,137 @@ export function TeamPage() {
   }
   const placeName = (id: string) => places.find((place) => place.id === id)?.name ?? 'Unknown place'
 
+  function placeChoices(
+    kind: 'warehouseStaff' | 'driver',
+    group: string,
+    chosen: string[],
+    onChoose: (id: string) => void,
+    exceptId?: string,
+  ) {
+    const choices = kind === 'driver' ? places.filter((place) => place.type === 'truck') : places
+    return (
+      <fieldset className="choices">
+        <legend>{kind === 'driver' ? 'Which truck do they drive?' : 'Which places can they open?'}</legend>
+        {choices.length === 0 ? (
+          <p>
+            <Link to="/locations">{kind === 'driver' ? 'Add a truck first' : 'Add a place first'}</Link>
+          </p>
+        ) : null}
+        {choices.map((place) => {
+          const taken = kind === 'driver' ? truckDriver(place.id, exceptId) : undefined
+          return (
+            <label key={place.id} className="choice">
+              <input
+                type={kind === 'driver' ? 'radio' : 'checkbox'}
+                name={group}
+                disabled={Boolean(taken)}
+                checked={chosen.includes(place.id)}
+                onChange={() => onChoose(place.id)}
+              />
+              {taken ? `${place.name} (${taken.name} drives it)` : place.name}
+            </label>
+          )
+        })}
+      </fieldset>
+    )
+  }
+
+  function placesLine(person: TeamMember) {
+    if (person.locationIds.length === 0) {
+      return 'No place yet, so they see nothing.'
+    }
+    return person.locationIds
+      .map((id) => {
+        const place = places.find((item) => item.id === id)
+        const reading = place ? shownReading(place, readings) : null
+        return `${placeName(id)} (${TONE_LABEL[reading?.outcome ?? 'waiting']})`
+      })
+      .join(', ')
+  }
+
   return (
-    <main className="home-page">
-      <header className="home-header">
-        <Brand />
-        <Link className="header-back" to="/">Back</Link>
-      </header>
-      <section className="panel">
-        <PageTitle kind="people">Team</PageTitle>
-        <p className="subtitle">
-          A driver sees one truck. A warehouse staff member, like Sam, can open the warehouse, see
-          its reading, and cannot add food or see the truck.
-        </p>
-        <ErrorMessage text={error} />
-        <form className="place-form" onSubmit={handleSubmit}>
+    <Page
+      title="Team"
+      intro="Drivers see their own truck. Warehouse staff see the places you pick. Only you can change food, places and people."
+    >
+      {notice}
+      <div className="split">
+        <section className="surface">
+          <h2>People</h2>
+          {loading ? <Loading text="Getting your team" /> : null}
+          <ul className="rows">
+            {people.map((person) => (
+              <li key={person.id}>
+                <div>
+                  <h3>{person.name}</h3>
+                  <p>
+                    {ROLE_LABEL[person.role]}
+                    {person.email ? `, ${person.email}` : ''}
+                  </p>
+                  <p className="quiet">{person.role === 'owner' ? 'Sees every place' : placesLine(person)}</p>
+                </div>
+                {person.role !== 'owner' && movingId !== person.id ? (
+                  <div className="row-actions">
+                    <button type="button" className="button button-quiet button-small" onClick={() => startMove(person)}>
+                      Change places
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-quiet button-small"
+                      onClick={() => setPendingRemove(person)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ) : null}
+                {movingId === person.id && person.role !== 'owner' ? (
+                  <div className="wide form">
+                    {placeChoices(
+                      person.role,
+                      `move-${person.id}`,
+                      moveIds,
+                      (id) => (person.role === 'driver' ? setMoveIds([id]) : toggleMove(id)),
+                      person.id,
+                    )}
+                    <div className="row-actions">
+                      <button
+                        type="button"
+                        className="button button-small"
+                        disabled={savingMove}
+                        onClick={() => void saveMove(person)}
+                      >
+                        {savingMove ? 'Saving' : 'Save places'}
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-quiet button-small"
+                        onClick={() => setMovingId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+        <form className="surface form" onSubmit={handleSubmit}>
+          <h2>Add someone</h2>
+          <ErrorMessage text={error} />
           <label>
             Name
             <input value={name} onChange={(event) => setName(event.target.value)} />
           </label>
           <label>
             Email
-            <input
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
+            <input type="email" autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />
           </label>
           <label>
-            Password (at least 8 characters)
+            Password, at least 8 characters
             <input
               type="password"
+              autoComplete="new-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
@@ -263,131 +353,23 @@ export function TeamPage() {
               <option value="driver">Driver</option>
             </select>
           </label>
-          <div className="choice-list">
-            <p className="place-type">{role === 'driver' ? 'Choose one truck.' : 'Choose the places they can open.'}</p>
-            {choices.length === 0 ? (
-              <p>
-                <Link className="home-link" to="/locations">
-                  {role === 'driver' ? 'Add a truck' : 'Add a location'}
-                </Link>
-              </p>
-            ) : null}
-            {choices.map((place) => {
-              const taken = role === 'driver' ? truckDriver(place.id) : undefined
-              return (
-              <label key={place.id} className="choice">
-                <input
-                  type={role === 'driver' ? 'radio' : 'checkbox'}
-                  name="place"
-                  value={place.id}
-                  disabled={Boolean(taken)}
-                  checked={selectedIds.includes(place.id)}
-                  onChange={() =>
-                    role === 'driver' ? setSelectedIds([place.id]) : togglePlace(place.id)
-                  }
-                />
-                {place.name}
-                {taken ? ` — ${taken.name} is already on this truck.` : ''}
-              </label>
-              )
-            })}
-          </div>
-          <button type="submit" disabled={saving}>
-            {saving ? 'Adding...' : role === 'driver' ? 'Add driver' : 'Add staff'}
+          {placeChoices(role, 'place', selectedIds, (id) =>
+            role === 'driver' ? setSelectedIds([id]) : togglePlace(id),
+          )}
+          <button type="submit" className="button" disabled={saving}>
+            {saving ? 'Adding' : role === 'driver' ? 'Add driver' : 'Add staff'}
           </button>
         </form>
-        {loading ? <Loading /> : null}
-        <ul className="place-list">
-          {people.map((person) => {
-            const moving = movingId === person.id
-            const moveChoices =
-              person.role === 'driver' ? places.filter((place) => place.type === 'truck') : places
-            return (
-              <li key={person.id} className="place-row">
-                <span>
-                  <strong>{person.name}</strong>
-                  <span className="place-type">
-                    {ROLE_LABELS[person.role]}
-                    {person.email ? ` · ${person.email}` : ''}
-                    {person.role === 'owner'
-                      ? ''
-                      : ` · ${person.locationIds.map(placeName).join(', ') || 'No place'}`}
-                  </span>
-                  {person.role !== 'owner' ? (
-                    <span className="place-type">
-                      {person.locationIds.length === 0
-                        ? 'No place yet.'
-                        : person.locationIds
-                            .map((id) => {
-                              const place = places.find((item) => item.id === id)
-                              const reading = place ? shownReading(place, readings) : null
-                              const result = reading ? OUTCOME_LABEL[reading.outcome] : 'Waiting'
-                              return `${placeName(id)} is ${result}`
-                            })
-                            .join('. ')}
-                    </span>
-                  ) : null}
-                  {moving ? (
-                    <div className="choice-list">
-                      <p className="place-type">{person.role === 'driver' ? 'Choose one truck.' : 'Choose places.'}</p>
-                      {moveChoices.map((place) => {
-                        const taken = person.role === 'driver' ? truckDriver(place.id, person.id) : undefined
-                        return (
-                        <label key={place.id} className="choice">
-                          <input
-                            type={person.role === 'driver' ? 'radio' : 'checkbox'}
-                            name={`move-${person.id}`}
-                            disabled={Boolean(taken)}
-                            checked={moveIds.includes(place.id)}
-                            onChange={() =>
-                              person.role === 'driver'
-                                ? setMoveIds([place.id])
-                                : toggleMove(place.id)
-                            }
-                          />
-                          {place.name}
-                          {taken ? ` — ${taken.name} is already on this truck.` : ''}
-                        </label>
-                        )
-                      })}
-                      <span className="row-actions">
-                        <button type="button" disabled={savingMove} onClick={() => saveMove(person)}>
-                          {savingMove ? 'Saving...' : 'Save places'}
-                        </button>
-                        <button
-                          type="button"
-                          className="button-quiet"
-                          onClick={() => setMovingId(null)}
-                        >
-                          Cancel
-                        </button>
-                      </span>
-                    </div>
-                  ) : null}
-                </span>
-                {person.role !== 'owner' && !moving ? (
-                  <span className="row-actions">
-                    <button type="button" className="button-quiet" onClick={() => startMove(person)}>
-                      Move
-                    </button>
-                    <button type="button" className="button-quiet" onClick={() => setPendingRemove(person)}>
-                      Remove
-                    </button>
-                  </span>
-                ) : null}
-              </li>
-            )
-          })}
-        </ul>
-        {pendingRemove ? (
-          <ConfirmBox
-            title={`Remove ${pendingRemove.name}?`}
-            confirmLabel={removing ? 'Removing' : 'Remove'}
-            onConfirm={() => void confirmRemove()}
-            onCancel={() => setPendingRemove(null)}
-          />
-        ) : null}
-      </section>
-    </main>
+      </div>
+      {pendingRemove ? (
+        <ConfirmBox
+          title={`Remove ${pendingRemove.name}?`}
+          detail="They can no longer log in to this company."
+          confirmLabel={removing ? 'Removing' : 'Remove'}
+          onConfirm={() => void confirmRemove()}
+          onCancel={() => setPendingRemove(null)}
+        />
+      ) : null}
+    </Page>
   )
 }

@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
-import { dbMessage, schemaMode, supabase } from '../lib/supabase'
+import { dbMessage, supabase } from '../lib/supabase'
 import { FOODS, type FoodItem, type Range } from './catalog'
 
 type TypeRow = {
   id: string
   name: string
-  category_id?: string | null
   ideal_temp_min: number
   ideal_temp_max: number
   ideal_humidity_min: number
@@ -50,22 +49,10 @@ export function mergeFoods(saved: FoodItem[]): FoodItem[] {
 }
 
 export async function listFoodTypes(companyId: string): Promise<FoodItem[]> {
-  const mode = await schemaMode()
-  const filter = `owner_id.is.null,owner_id.eq.${companyId}`
-  if (mode === 'items') {
-    const { data, error } = await supabase
-      .from('item_types')
-      .select(`category_id, ${TYPE_COLUMNS}`)
-      .or(filter)
-    if (error) {
-      throw error
-    }
-    return (data ?? []).flatMap((row) => {
-      const food = readType(row as TypeRow)
-      return food ? [food] : []
-    })
-  }
-  const { data, error } = await supabase.from('food_types').select(TYPE_COLUMNS).or(filter)
+  const { data, error } = await supabase
+    .from('item_types')
+    .select(TYPE_COLUMNS)
+    .or(`owner_id.is.null,owner_id.eq.${companyId}`)
   if (error) {
     throw error
   }
@@ -104,32 +91,13 @@ export async function saveFoodType(input: {
   name: string
   safe: Range
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
-  const mode = await schemaMode()
-  if (mode === 'items') {
-    const category = await preferredCategory()
-    if (!category) {
-      return { ok: false, error: 'The database has no food category yet.' }
-    }
-    await mergeOwnerCategory(category)
-    const { data, error } = await supabase.rpc('save_custom_item_type', {
-      p_category: category,
-      p_name: input.name,
-      p_temp_min: input.safe.tempMin,
-      p_temp_max: input.safe.tempMax,
-      p_hum_min: input.safe.humidityMin,
-      p_hum_max: input.safe.humidityMax,
-    })
-    if (error) {
-      return { ok: false, error: dbMessage(error, 'You are not allowed to add this food type.') }
-    }
-    const id = typeof data === 'string' ? data : ''
-    if (!id) {
-      return { ok: false, error: 'The database did not save this food type.' }
-    }
-    return { ok: true, id }
+  const category = await preferredCategory()
+  if (!category) {
+    return { ok: false, error: 'The database has no food category yet.' }
   }
-
-  const { data, error } = await supabase.rpc('save_custom_food_type', {
+  await mergeOwnerCategory(category)
+  const { data, error } = await supabase.rpc('save_custom_item_type', {
+    p_category: category,
     p_name: input.name,
     p_temp_min: input.safe.tempMin,
     p_temp_max: input.safe.tempMax,

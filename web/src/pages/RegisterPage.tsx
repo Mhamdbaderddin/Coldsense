@@ -1,9 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { register } from '../auth/session'
-import { publicUrl } from '../lib/publicUrl'
-import { AuthArt } from '../ui/AuthArt'
-import { Brand } from '../ui/Brand'
+import { AuthLayout } from '../ui/AuthArt'
+import { ErrorMessage } from '../ui/Status'
 
 export function RegisterPage() {
   const navigate = useNavigate()
@@ -38,18 +37,13 @@ export function RegisterPage() {
   }
 
   return (
-    <main className="auth-page">
-      <AuthArt>
-      <form className="auth-card" onSubmit={handleSubmit} noValidate>
-        <img className="cold-box emoji-pop" src={publicUrl('emoji/ice.png')} alt="" />
-        <Brand />
-        <h1>Create owner account</h1>
-        <p className="subtitle">
-          Register your company. Driver and staff accounts are added later by
-          the owner.
-        </p>
+    <AuthLayout
+      title="Create your company"
+      intro="You become the owner. You add drivers and warehouse staff after this."
+      onSubmit={handleSubmit}
+    >
 
-        {error ? <p className="form-error">{error}</p> : null}
+        <ErrorMessage text={error} />
 
         <label>
           Company name
@@ -106,13 +100,11 @@ export function RegisterPage() {
           />
         </label>
 
-        <button type="submit">Create account</button>
+        <button type="submit" className="button">Create account</button>
 
         <p className="auth-links">
           <Link to="/login">Already have an account? Log in</Link>
         </p>
-      </form>
-      </AuthArt>
-    </main>
+    </AuthLayout>
   )
 }

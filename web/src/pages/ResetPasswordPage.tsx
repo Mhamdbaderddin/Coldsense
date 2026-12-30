@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { updatePassword } from '../auth/session'
-import { Brand } from '../ui/Brand'
+import { AuthLayout } from '../ui/AuthArt'
+import { ErrorMessage } from '../ui/Status'
 import { supabase } from '../lib/supabase'
 
 export function ResetPasswordPage() {
@@ -50,17 +51,13 @@ export function ResetPasswordPage() {
   }
 
   return (
-    <main className="auth-page">
-      <form className="auth-card" onSubmit={handleSubmit} noValidate>
-        <Brand />
-        <h1>Choose a new password</h1>
-        <p className="subtitle">
-          {ready
-            ? 'Enter a new password for this account.'
-            : 'Open the reset link from your email to continue.'}
-        </p>
+    <AuthLayout
+      title="Choose a new password"
+      intro={ready ? 'Use at least 6 characters.' : 'Open the reset link from your email to continue.'}
+      onSubmit={handleSubmit}
+    >
 
-        {error ? <p className="form-error">{error}</p> : null}
+        <ErrorMessage text={error} />
 
         {ready ? (
           <>
@@ -84,7 +81,7 @@ export function ResetPasswordPage() {
                 onChange={(e) => setConfirmPassword(e.target.value)}
               />
             </label>
-            <button type="submit" disabled={saving}>
+            <button type="submit" className="button" disabled={saving}>
               {saving ? 'Saving...' : 'Save password'}
             </button>
           </>
@@ -93,7 +90,6 @@ export function ResetPasswordPage() {
         <p className="auth-links">
           <Link to="/login">Back to log in</Link>
         </p>
-      </form>
-    </main>
+    </AuthLayout>
   )
 }

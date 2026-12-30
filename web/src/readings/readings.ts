@@ -2,7 +2,7 @@ import { judgeFoods, type FoodCheck, type Severity } from '../alerts/severity'
 import { seesEveryPlace, type Viewer } from '../auth/viewer'
 import { listStorage } from '../food/storage'
 import type { LocationRecord } from '../locations/locations'
-import { dbMessage, deviceClient, schemaMode, supabase } from '../lib/supabase'
+import { dbMessage, supabase } from '../lib/supabase'
 
 export type ReadingOutcome = Severity | 'no-food'
 
@@ -44,9 +44,12 @@ export type AlertRecord = {
   message: string
   action: string
   shelfLife: string
+  aiExplanation: string
+  offline: boolean
   status: 'new' | 'closed'
-  temperature: number
-  humidity: number
+  // Null when the alert is not about a reading, such as a device that went offline.
+  temperature: number | null
+  humidity: number | null
   savedAt: number
 }
 
@@ -59,16 +62,15 @@ type ReadingRow = {
   humidity: number | null
   light_lux: number | null
   battery_pct: number | null
+  is_simulated: boolean | null
   latitude: number | null
   longitude: number | null
 }
 
-const DEVICE_PASSWORDS = 'coldsense-device-passwords'
-
 function friendlyError(error: unknown): string {
   const message = dbMessage(error, '')
   const lower = message.toLowerCase()
-  if (lower.includes('not a device') || lower.includes('row-level') || lower.includes('permission')) {
+  if (lower.includes('not found') || lower.includes('row-level') || lower.includes('permission')) {
     return 'You are not allowed to save this reading.'
   }
   if (lower.includes('network') || lower.includes('failed to fetch')) {
@@ -81,16 +83,13 @@ function isOutcome(value: unknown): value is ReadingOutcome {
   return value === 'ok' || value === 'minor' || value === 'critical' || value === 'no-food'
 }
 
-async function visibleDevices(companyId: string, viewer?: Viewer): Promise<DeviceRow[]> {
-  let locationIds = viewer?.locationIds ?? []
-  if (seesEveryPlace(viewer)) {
-    const places = await supabase.from('locations').select('id').eq('owner_id', companyId)
-    locationIds = (places.data ?? []).map((row) => String(row.id))
+async function visibleDevices(viewer?: Viewer): Promise<DeviceRow[]> {
+  // The access rules already limit the owner to their own company.
+  let query = supabase.from('devices').select('id, location_id').not('location_id', 'is', null)
+  if (!seesEveryPlace(viewer)) {
+    query = query.in('location_id', viewer?.locationIds ?? [])
   }
-  if (locationIds.length === 0) {
-    return []
-  }
-  const { data, error } = await supabase.from('devices').select('id, location_id').in('location_id', locationIds)
+  const { data, error } = await query
   if (error) {
     throw error
   }
@@ -99,13 +98,11 @@ async function visibleDevices(companyId: string, viewer?: Viewer): Promise<Devic
 
 async function checksFor(companyId: string, viewer?: Viewer): Promise<Map<string, FoodCheck[]>> {
   const records = await listStorage(companyId, viewer)
-  const mode = await schemaMode()
-  const table = mode === 'items' ? 'item_types' : 'food_types'
   const ids = [...new Set(records.map((record) => record.foodKey).filter(Boolean))]
   const limits = new Map<string, { tempMin: number; tempMax: number; humidityMin: number; humidityMax: number }>()
   if (ids.length > 0) {
     const { data } = await supabase
-      .from(table)
+      .from('item_types')
       .select('id, name, limit_temp_min, limit_temp_max, limit_humidity_min, limit_humidity_max')
       .in('id', ids)
     for (const row of data ?? []) {
@@ -141,15 +138,14 @@ function outcomeFor(locationId: string, temperature: number, humidity: number, f
 }
 
 export async function listReadings(companyId: string, viewer?: Viewer): Promise<ReadingRecord[]> {
-  const devices = await visibleDevices(companyId, viewer)
+  const [devices, foods] = await Promise.all([visibleDevices(viewer), checksFor(companyId, viewer)])
   if (devices.length === 0) {
     return []
   }
   const placeByDevice = new Map(devices.map((device) => [device.id, device.location_id ?? '']))
-  const foods = await checksFor(companyId, viewer)
   const { data, error } = await supabase
     .from('sensor_readings')
-    .select('id, device_id, recorded_at, temperature, humidity, light_lux, battery_pct')
+    .select('id, device_id, recorded_at, temperature, humidity, light_lux, battery_pct, is_simulated')
     .in('device_id', devices.map((device) => device.id))
     .order('recorded_at', { ascending: false })
     .limit(300)
@@ -169,7 +165,7 @@ export async function listReadings(companyId: string, viewer?: Viewer): Promise<
       humidity: Number(row.humidity),
       light: Number(row.light_lux ?? 0),
       outcome: outcomeFor(locationId, Number(row.temperature), Number(row.humidity), foods),
-      source: row.battery_pct === null || row.battery_pct === undefined ? 'practice' : 'device',
+      source: row.is_simulated || row.battery_pct === null ? 'practice' : 'device',
       savedAt,
     }]
   })
@@ -231,12 +227,11 @@ export function shownReading(place: LocationRecord, readings: ReadingRecord[]): 
 }
 
 export async function listAlerts(companyId: string, viewer?: Viewer): Promise<AlertRecord[]> {
-  const devices = await visibleDevices(companyId, viewer)
+  const [devices, records] = await Promise.all([visibleDevices(viewer), listStorage(companyId, viewer)])
   if (devices.length === 0) {
     return []
   }
   const placeByDevice = new Map(devices.map((device) => [device.id, device.location_id ?? '']))
-  const records = await listStorage(companyId, viewer)
   const foodByPlace = new Map<string, string>()
   for (const record of records) {
     if (!foodByPlace.has(record.locationId)) {
@@ -246,7 +241,7 @@ export async function listAlerts(companyId: string, viewer?: Viewer): Promise<Al
   const { data, error } = await supabase
     .from('alerts')
     .select(
-      'id, device_id, location_id, severity, message, corrective_suggestion, shelf_life_estimate, status, created_at, reading_id, sensor_readings(temperature, humidity)',
+      'id, device_id, location_id, kind, severity, message, corrective_suggestion, shelf_life_estimate, ai_explanation, status, created_at, reading_id, sensor_readings(temperature, humidity)',
     )
     .in('device_id', devices.map((device) => device.id))
     .order('created_at', { ascending: false })
@@ -273,106 +268,31 @@ export async function listAlerts(companyId: string, viewer?: Viewer): Promise<Al
       locationId,
       foodKey: foodByPlace.get(locationId) ?? '',
       severity,
-      message: String(row.message ?? ''),
+      message: String(row.message ?? '').replace(/^SIMULATED · /, ''),
       action: String(row.corrective_suggestion ?? ''),
       shelfLife: String(row.shelf_life_estimate ?? ''),
+      aiExplanation: String(row.ai_explanation ?? ''),
+      offline: row.kind === 'device_offline',
       status: row.status === 'resolved' ? ('closed' as const) : ('new' as const),
-      temperature: Number(readingRow?.temperature ?? 0),
-      humidity: Number(readingRow?.humidity ?? 0),
+      temperature: readingRow?.temperature ?? null,
+      humidity: readingRow?.humidity ?? null,
       savedAt: Date.parse(String(row.created_at)) || 0,
     }]
   })
 }
 
-type SavedDevice = { deviceId: string; password: string }
-
-function readSaved(locationId: string): SavedDevice | null {
-  try {
-    const all = JSON.parse(sessionStorage.getItem(DEVICE_PASSWORDS) ?? '{}') as Record<string, SavedDevice>
-    const saved = all[locationId]
-    if (saved?.deviceId && saved.password) {
-      return saved
-    }
-  } catch {
-    return null
-  }
-  return null
+export async function closeAlert(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { error } = await supabase.rpc('close_alert', { p_alert: id })
+  return error ? { ok: false, error: 'Could not close this alert. Only the owner can close one.' } : { ok: true }
 }
 
-function writeSaved(locationId: string, saved: SavedDevice) {
-  const all = JSON.parse(sessionStorage.getItem(DEVICE_PASSWORDS) ?? '{}') as Record<string, SavedDevice>
-  all[locationId] = saved
-  sessionStorage.setItem(DEVICE_PASSWORDS, JSON.stringify(all))
-}
-
-async function accountCall(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const { data, error } = await supabase.functions.invoke('manage-account', { body })
-  if (error) {
-    let detail = dbMessage(error, 'Could not prepare the place device.')
-    const context = (error as { context?: unknown }).context
-    if (context instanceof Response) {
-      const text = await context.text().catch(() => '')
-      if (text) {
-        try {
-          const parsed = JSON.parse(text) as { error?: string }
-          detail = parsed.error || text
-        } catch {
-          detail = text
-        }
-      }
-    }
-    throw new Error(detail)
-  }
-  const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
-  if (typeof payload.error === 'string' && payload.error) {
-    throw new Error(payload.error)
-  }
-  return payload
-}
-
-async function deviceFor(locationId: string, placeName: string): Promise<SavedDevice> {
-  const listed = await supabase.from('devices').select('id').eq('location_id', locationId).order('id')
-  if (listed.error) {
-    throw listed.error
-  }
-  const rows = listed.data ?? []
-  const preferred = rows.find((row) => String(row.id).startsWith('cs')) ?? rows[0] ?? null
-  const saved = readSaved(locationId)
-  if (saved && preferred && saved.deviceId === preferred.id) {
-    return saved
-  }
-  if (preferred) {
-    const reset = await accountCall({ action: 'reset_device_password', device_id: preferred.id })
-    const next = { deviceId: String(preferred.id), password: String(reset.password ?? '') }
-    if (!next.password) {
-      throw new Error('Could not prepare the place device.')
-    }
-    writeSaved(locationId, next)
-    return next
-  }
-  const deviceId = `cs${locationId.replace(/-/g, '').slice(0, 12)}`
-  const created = await accountCall({
-    action: 'register_device',
-    device_id: deviceId,
-    name: placeName || deviceId,
-    location_id: locationId,
-  })
-  const next = { deviceId: String(created.device_id ?? deviceId), password: String(created.password ?? '') }
-  if (!next.password) {
-    throw new Error('Could not prepare the place device.')
-  }
-  writeSaved(locationId, next)
-  return next
-}
-
+// The database saves the reading on its own practice device, decides the level with the
+// same rule as the real sensor, and raises the alert. A real sensor's login is never touched.
 export async function sendPracticeReading(input: {
-  companyId: string
   locationId: string
-  placeName: string
   temperature: number
   humidity: number
   light: number
-  foods: FoodCheck[]
   latitude?: number
   longitude?: number
 }): Promise<{ ok: true; outcome: ReadingOutcome } | { ok: false; error: string }> {
@@ -386,50 +306,21 @@ export async function sendPracticeReading(input: {
     return { ok: false, error: 'Light must be zero or more. It is saved, but it does not create an alert.' }
   }
 
-  const outcome: ReadingOutcome = input.foods.length === 0 ? 'no-food' : judgeFoods(
-    { temperature: input.temperature, humidity: input.humidity },
-    input.foods,
-  ).severity
-
-  try {
-    const device = await deviceFor(input.locationId, input.placeName)
-    const client = deviceClient()
-    const signed = await client.auth.signInWithPassword({
-      email: `${device.deviceId}@devices.coldsense.app`,
-      password: device.password,
-    })
-    if (signed.error) {
-      return { ok: false, error: 'Could not use the place device.' }
-    }
-    const alarmLevel = outcome === 'critical' ? 2 : outcome === 'minor' ? 1 : 0
-    const row: Record<string, unknown> = {
-      temperature: input.temperature,
-      humidity: input.humidity,
-      light_lux: input.light,
-      alarm_level: alarmLevel,
-      recorded_at: new Date().toISOString(),
-    }
-    if (Number.isFinite(input.latitude) && Number.isFinite(input.longitude)) {
-      row.lat = input.latitude
-      row.lng = input.longitude
-    }
-    const saved = await client.rpc('device_ingest', { rows: [row] })
-    if (
-      !saved.error &&
-      Number.isFinite(input.latitude) &&
-      Number.isFinite(input.longitude)
-    ) {
-      await client.rpc('device_push_location', {
-        p_lat: input.latitude,
-        p_lng: input.longitude,
-      })
-    }
-    await client.auth.signOut()
-    if (saved.error) {
-      return { ok: false, error: friendlyError(saved.error) }
-    }
-    return { ok: true, outcome }
-  } catch (error) {
+  const hasPoint = Number.isFinite(input.latitude) && Number.isFinite(input.longitude)
+  const { data, error } = await supabase.rpc('simulate_location_reading', {
+    p_location: input.locationId,
+    p_temperature: input.temperature,
+    p_humidity: input.humidity,
+    p_light_lux: input.light,
+    p_latitude: hasPoint ? input.latitude : null,
+    p_longitude: hasPoint ? input.longitude : null,
+  })
+  if (error) {
     return { ok: false, error: friendlyError(error) }
   }
+  const saved = (data ?? {}) as { alarm_level?: number; items?: number }
+  if (!saved.items) {
+    return { ok: true, outcome: 'no-food' }
+  }
+  return { ok: true, outcome: saved.alarm_level === 2 ? 'critical' : saved.alarm_level === 1 ? 'minor' : 'ok' }
 }

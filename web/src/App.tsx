@@ -13,7 +13,9 @@ import { SimulatorPage } from './pages/SimulatorPage'
 import { TeamPage } from './pages/TeamPage'
 import { LoginPage } from './pages/LoginPage'
 import { RegisterPage } from './pages/RegisterPage'
+import { AskPage } from './pages/AskPage'
 import { AppShell } from './ui/SideMenu'
+import { Loading } from './ui/Status'
 
 const MapPage = lazy(() => import('./pages/MapPage').then((module) => ({ default: module.MapPage })))
 const TrackPage = lazy(() => import('./pages/TrackPage').then((module) => ({ default: module.TrackPage })))
@@ -22,7 +24,11 @@ const PlacePage = lazy(() => import('./pages/PlacePage').then((module) => ({ def
 function RequireAuth() {
   const { user, ready } = useSession()
   if (!ready) {
-    return <p className="status-line">Loading...</p>
+    return (
+      <div className="boot">
+        <Loading text="Opening ColdSense" />
+      </div>
+    )
   }
   if (!user) {
     return <Navigate to="/login" replace />
@@ -37,7 +43,11 @@ function RequireAuth() {
 function PublicOnly() {
   const { user, ready } = useSession()
   if (!ready) {
-    return <p className="status-line">Loading...</p>
+    return (
+      <div className="boot">
+        <Loading text="Opening ColdSense" />
+      </div>
+    )
   }
   if (user) {
     return <Navigate to="/" replace />
@@ -60,7 +70,7 @@ function App() {
         <Route
           path="/place/:placeId"
           element={
-            <Suspense fallback={<p className="status-line">Loading...</p>}>
+            <Suspense fallback={<Loading />}>
               <PlacePage />
             </Suspense>
           }
@@ -72,7 +82,7 @@ function App() {
         <Route
           path="/track"
           element={
-            <Suspense fallback={<p className="status-line">Loading...</p>}>
+            <Suspense fallback={<Loading />}>
               <TrackPage />
             </Suspense>
           }
@@ -80,13 +90,14 @@ function App() {
         <Route
           path="/map"
           element={
-            <Suspense fallback={<p className="status-line">Loading...</p>}>
+            <Suspense fallback={<Loading />}>
               <MapPage />
             </Suspense>
           }
         />
         <Route path="/report" element={<ReportPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
+        <Route path="/ask" element={<AskPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

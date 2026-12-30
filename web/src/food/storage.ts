@@ -1,5 +1,5 @@
 import { seesEveryPlace, type Viewer } from '../auth/viewer'
-import { dbMessage, schemaMode, supabase } from '../lib/supabase'
+import { dbMessage, supabase } from '../lib/supabase'
 import type { Range } from './catalog'
 
 export type StorageRecord = {
@@ -14,7 +14,6 @@ export type StorageRecord = {
 type StorageRow = {
   id: string
   location_id: string
-  food_type_id?: string | null
   item_type_id?: string | null
   quantity: number
   temp_min: number
@@ -41,7 +40,7 @@ function readRow(row: StorageRow): StorageRecord {
   return {
     id: row.id,
     locationId: row.location_id,
-    foodKey: String(row.item_type_id ?? row.food_type_id ?? ''),
+    foodKey: String(row.item_type_id ?? ''),
     quantity: Number(row.quantity),
     confirmedRange: {
       tempMin: Number(row.temp_min),
@@ -53,22 +52,16 @@ function readRow(row: StorageRow): StorageRecord {
   }
 }
 
-export async function listStorage(companyId: string, viewer?: Viewer): Promise<StorageRecord[]> {
-  const mode = await schemaMode()
-  const typeColumn = mode === 'items' ? 'item_type_id' : 'food_type_id'
-  let locationIds = viewer?.locationIds ?? []
-  if (seesEveryPlace(viewer)) {
-    const places = await supabase.from('locations').select('id').eq('owner_id', companyId)
-    locationIds = (places.data ?? []).map((row) => String(row.id))
-  }
-  if (locationIds.length === 0) {
-    return []
-  }
-  const { data, error } = await supabase
+export async function listStorage(_companyId: string, viewer?: Viewer): Promise<StorageRecord[]> {
+  // The access rules already limit the owner to their own company.
+  let query = supabase
     .from('storage_records')
-    .select(`id, location_id, ${typeColumn}, quantity, temp_min, temp_max, humidity_min, humidity_max, date_added, status`)
-    .in('location_id', locationIds)
+    .select('id, location_id, item_type_id, quantity, temp_min, temp_max, humidity_min, humidity_max, date_added, status')
     .eq('status', 'active')
+  if (!seesEveryPlace(viewer)) {
+    query = query.in('location_id', viewer?.locationIds ?? [])
+  }
+  const { data, error } = await query
   if (error) {
     throw error
   }
@@ -112,13 +105,10 @@ export async function saveStorage(input: {
     return { ok: false, error: 'Enter a quantity greater than zero.' }
   }
 
-  const mode = await schemaMode()
-  if (mode === 'items') {
-    await enableCategory(input.foodKey)
-  }
+  await enableCategory(input.foodKey)
   const { error } = await supabase.rpc('confirm_storage_range', {
     p_location: input.locationId,
-    ...(mode === 'items' ? { p_item_type: input.foodKey } : { p_food_type: input.foodKey }),
+    p_item_type: input.foodKey,
     p_quantity: input.quantity,
     p_unit: 'kg',
     p_temp_min: input.confirmedRange.tempMin,
@@ -135,16 +125,7 @@ export async function saveStorage(input: {
 export async function removeStorage(
   id: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const mode = await schemaMode()
-  let argument = id
-  if (mode === 'foods') {
-    const row = await supabase.from('storage_records').select('location_id').eq('id', id).maybeSingle()
-    argument = String(row.data?.location_id ?? '')
-    if (!argument) {
-      return { ok: false, error: 'You are not allowed to remove this food.' }
-    }
-  }
-  const { error } = await supabase.rpc('close_storage_record', mode === 'items' ? { p_record: argument } : { p_location: argument })
+  const { error } = await supabase.rpc('close_storage_record', { p_record: id })
   if (error) {
     const message = friendlyError(error)
     return {

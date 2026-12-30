@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { dbMessage, supabase } from '../lib/supabase'
 
@@ -71,7 +71,10 @@ async function loadUser(userId: string, email: string): Promise<SessionUser | nu
     .select('id, owner_id, role, fname, lname, company')
     .eq('id', userId)
     .maybeSingle()
-  if (error || !data) {
+  if (error) {
+    throw error
+  }
+  if (!data) {
     return null
   }
   const role = screenRole(data.role)
@@ -94,46 +97,53 @@ async function loadUser(userId: string, email: string): Promise<SessionUser | nu
   }
 }
 
-async function userFromSession(session: Session | null): Promise<{
-  user: SessionUser | null
-  removed: boolean
-}> {
-  if (!session?.user) {
-    return { user: null, removed: false }
+type SessionState = { user: SessionUser | null; ready: boolean; removed: boolean }
+
+// One copy of the session for the whole site, so each page does not load the profile again.
+let state: SessionState = { user: null, ready: false, removed: false }
+const listeners = new Set<() => void>()
+let started = false
+
+function publish(next: SessionState) {
+  const same = JSON.stringify(next) === JSON.stringify(state)
+  if (same) {
+    return
   }
-  const user = await loadUser(session.user.id, session.user.email ?? '')
-  if (!user) {
-    return { user: null, removed: true }
-  }
-  return { user, removed: false }
+  // Keep the same user object when nothing changed, so pages do not reload their data.
+  const user = JSON.stringify(next.user) === JSON.stringify(state.user) ? state.user : next.user
+  state = { ...next, user }
+  listeners.forEach((listener) => listener())
 }
 
-export function useSession(): { user: SessionUser | null; ready: boolean; removed: boolean } {
-  const [user, setUser] = useState<SessionUser | null>(null)
-  const [ready, setReady] = useState(false)
-  const [removed, setRemoved] = useState(false)
+async function apply(session: Session | null) {
+  if (!session?.user) {
+    publish({ user: null, ready: true, removed: false })
+    return
+  }
+  try {
+    const user = await loadUser(session.user.id, session.user.email ?? '')
+    publish({ user, ready: true, removed: !user })
+  } catch {
+    // A dropped connection is not a removed account: keep what we had.
+    publish({ ...state, ready: true })
+  }
+}
 
-  useEffect(() => {
-    let cancel = false
-    const apply = (session: Session | null) => {
-      void userFromSession(session).then((next) => {
-        if (cancel) {
-          return
-        }
-        setUser(next.user)
-        setRemoved(next.removed)
-        setReady(true)
-      })
-    }
-    void supabase.auth.getSession().then(({ data }) => apply(data.session))
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => apply(session))
-    return () => {
-      cancel = true
-      data.subscription.unsubscribe()
-    }
-  }, [])
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  if (!started) {
+    started = true
+    // Supabase sends the current session first, then every change.
+    supabase.auth.onAuthStateChange((_event, session) => {
+      // Wait a tick: Supabase must finish this callback before it can answer a query.
+      setTimeout(() => void apply(session), 0)
+    })
+  }
+  return () => listeners.delete(listener)
+}
 
-  return { user, ready, removed }
+export function useSession(): SessionState {
+  return useSyncExternalStore(subscribe, () => state)
 }
 
 export async function register(input: {
@@ -173,11 +183,12 @@ export async function register(input: {
   if (!data.session) {
     return { ok: true, needsConfirm: true }
   }
-  const profile = await loadUser(data.session.user.id, email)
+  const profile = await loadUser(data.session.user.id, email).catch(() => null)
   if (!profile) {
     await supabase.auth.signOut()
     return { ok: false, error: 'The database did not save this account.' }
   }
+  publish({ user: profile, ready: true, removed: false })
   return { ok: true }
 }
 
@@ -198,11 +209,17 @@ export async function login(emailInput: string, password: string): Promise<AuthR
   if (error) {
     return { ok: false, error: authMessage(error) }
   }
-  const profile = await loadUser(data.user.id, email)
+  let profile: SessionUser | null
+  try {
+    profile = await loadUser(data.user.id, email)
+  } catch (caught) {
+    return { ok: false, error: authMessage(caught) }
+  }
   if (!profile) {
     await supabase.auth.signOut()
     return { ok: false, error: REMOVED_ACCOUNT }
   }
+  publish({ user: profile, ready: true, removed: false })
   return { ok: true }
 }
 

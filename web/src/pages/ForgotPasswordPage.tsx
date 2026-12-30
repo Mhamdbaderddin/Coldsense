@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { requestPasswordReset } from '../auth/session'
-import { Brand } from '../ui/Brand'
+import { AuthLayout } from '../ui/AuthArt'
+import { ErrorMessage } from '../ui/Status'
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
@@ -21,17 +22,15 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <main className="auth-page">
-      <form className="auth-card" onSubmit={handleSubmit} noValidate>
-        <Brand />
-        <h1>Reset password</h1>
-        <p className="subtitle">
-          Enter your email. If an account uses it, a reset link is sent.
-        </p>
+    <AuthLayout
+      title="Reset your password"
+      intro="Enter your email and we send you a link to choose a new one."
+      onSubmit={handleSubmit}
+    >
 
-        {error ? <p className="form-error">{error}</p> : null}
+        <ErrorMessage text={error} />
         {sent ? (
-          <p className="form-success">
+          <p className="message message-ok">
             If an account uses that email, a reset link is sent. Check your inbox.
           </p>
         ) : null}
@@ -47,12 +46,11 @@ export function ForgotPasswordPage() {
           />
         </label>
 
-        <button type="submit">Send reset link</button>
+        <button type="submit" className="button">Send reset link</button>
 
         <p className="auth-links">
           <Link to="/login">Back to log in</Link>
         </p>
-      </form>
-    </main>
+    </AuthLayout>
   )
 }

@@ -1,57 +1,72 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { NavLink, useSearchParams } from 'react-router-dom'
-import { logout, useSession, type UserRole } from '../auth/session'
+import { Link, NavLink, useLocation, useSearchParams } from 'react-router-dom'
+import { logout, useSession } from '../auth/session'
 import { listAlerts } from '../readings/readings'
 import { ConfirmBox } from './Confirm'
-import { NavIcon } from './NavIcon'
+import { Icon, type IconName } from './Icon'
+import { ROLE_LABEL } from './labels'
 import { applyTheme, readTheme, type ThemeName } from './theme'
 
-const ROLE_LABELS: Record<UserRole, string> = {
-  owner: 'Owner',
-  warehouseStaff: 'Warehouse staff',
-  driver: 'Driver',
-}
+export const ALERTS_CHANGED = 'coldsense-alerts-changed'
 
-const MENU_KEY = 'coldsense-menu'
+function Item({ to, icon, children }: { to: string; icon: IconName; children: ReactNode }) {
+  return (
+    <li>
+      <NavLink to={to} end={to === '/'}>
+        <Icon name={icon} />
+        {children}
+      </NavLink>
+    </li>
+  )
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { user } = useSession()
+  const { pathname } = useLocation()
   const [searchParams] = useSearchParams()
-  const [open, setOpen] = useState(() => localStorage.getItem(MENU_KEY) !== 'closed')
+  const [open, setOpen] = useState(false)
   const [theme, setTheme] = useState<ThemeName>(() => readTheme())
-  const [alertCount, setAlertCount] = useState<number | null>(null)
+  const [alertCount, setAlertCount] = useState(0)
   const [confirmLogout, setConfirmLogout] = useState(false)
   const place = searchParams.get('place') ?? ''
   const placeQuery = place ? `?place=${place}` : ''
 
   useEffect(() => {
+    setOpen(false)
+    window.scrollTo(0, 0)
+  }, [pathname])
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+      }
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [open])
+
+  useEffect(() => {
     if (!user?.companyId) {
       return
     }
-    const companyId = user.companyId
-    const role = user.role
-    const locationIds = user.locationIds
-    void listAlerts(companyId, { role, locationIds })
-      .then((alerts) => {
-        const openAlerts = alerts.filter((alert) => {
-          if (alert.status === 'closed') {
-            return false
-          }
-          if (place && alert.locationId !== place) {
-            return false
-          }
-          return role === 'owner' || locationIds.includes(alert.locationId)
-        })
-        setAlertCount(openAlerts.length)
-      })
-      .catch(() => setAlertCount(null))
-  }, [user?.companyId, user?.role, user?.locationIds, place])
-
-  function toggle() {
-    const next = !open
-    setOpen(next)
-    localStorage.setItem(MENU_KEY, next ? 'open' : 'closed')
-  }
+    const { companyId, role, locationIds } = user
+    const count = () => {
+      void listAlerts(companyId, { role, locationIds })
+        .then((alerts) => setAlertCount(alerts.filter((alert) => alert.status !== 'closed').length))
+        .catch(() => undefined)
+    }
+    count()
+    const timer = setInterval(count, 30000)
+    window.addEventListener(ALERTS_CHANGED, count)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener(ALERTS_CHANGED, count)
+    }
+  }, [user])
 
   function chooseTheme(next: ThemeName) {
     setTheme(next)
@@ -59,103 +74,110 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className={open ? 'app-shell menu-open' : 'app-shell'}>
-      <button type="button" className="menu-toggle" aria-label="Menu" onClick={toggle}>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 7h16M4 12h16M4 17h16" />
-        </svg>
-      </button>
-      <aside className="side-menu">
-        <h2>Account</h2>
-        <p>
-          <span>Name</span>
-          {user?.name}
-        </p>
-        <p>
-          <span>Email</span>
-          {user?.email}
-        </p>
-        <p>
-          <span>Company</span>
-          {user?.companyName}
-        </p>
-        <p>
-          <span>Role</span>
-          {user ? ROLE_LABELS[user.role] : ''}
-        </p>
-        <nav className="side-nav">
+    <div className={open ? 'shell shell-open' : 'shell'}>
+      <a className="skip" href="#content" onClick={(event) => {
+        event.preventDefault()
+        document.getElementById('content')?.focus()
+      }}>
+        Skip to the page
+      </a>
+      <header className="topbar no-print">
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={open ? 'Close menu' : 'Open menu'}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name={open ? 'close' : 'menu'} />
+        </button>
+        <Link className="wordmark" to="/">
+          ColdSense
+        </Link>
+        <Link className="topbar-alerts" to="/alerts" aria-label={`${alertCount} open alerts`}>
+          <Icon name="alert" />
+          {alertCount}
+        </Link>
+      </header>
+      <div className="scrim" onClick={() => setOpen(false)} />
+      <aside className="nav no-print">
+        <Link className="wordmark" to="/">
+          ColdSense
+        </Link>
+        <nav aria-label="Main">
+          <ul>
+            <Item to="/" icon="home">
+              Home
+            </Item>
+            <Item to={`/alerts${placeQuery}`} icon="alert">
+              Alerts
+              {alertCount > 0 ? <span className="count">{alertCount}</span> : null}
+            </Item>
+            <Item to="/map" icon="map">
+              Map
+            </Item>
+            <Item to="/track" icon="truck">
+              Trucks
+            </Item>
+            <Item to={`/chart${placeQuery}`} icon="chart">
+              Charts
+            </Item>
+            <Item to={`/report${placeQuery}`} icon="report">
+              Report
+            </Item>
+          </ul>
           {user?.role === 'owner' ? (
             <>
-              <NavLink className="home-link nav-row" to="/locations">
-                <NavIcon kind="pin" />
-                Locations
-              </NavLink>
-              <NavLink className="home-link nav-row" to="/food">
-                <NavIcon kind="box" />
-                Food
-              </NavLink>
-              <NavLink className="home-link nav-row" to="/team">
-                <NavIcon kind="people" />
-                Team
-              </NavLink>
-              <NavLink className="home-link nav-row" to={`/simulator${placeQuery}`}>
-                <NavIcon kind="sensor" />
-                Practice sensor
-              </NavLink>
+              <h2>Set up</h2>
+              <ul>
+                <Item to="/locations" icon="place">
+                  Places
+                </Item>
+                <Item to="/food" icon="food">
+                  Food
+                </Item>
+                <Item to="/team" icon="team">
+                  Team
+                </Item>
+                <Item to={`/simulator${placeQuery}`} icon="sensor">
+                  Practice sensor
+                </Item>
+              </ul>
             </>
           ) : null}
-          <NavLink className="home-link nav-row" to={`/chart${placeQuery}`}>
-            <NavIcon kind="chart" />
-            Chart
-          </NavLink>
-          <NavLink className="home-link nav-row" to="/map">
-            <NavIcon kind="map" />
-            Map
-          </NavLink>
-          <NavLink className="home-link nav-row" to="/track">
-            <NavIcon kind="truck" />
-            Track
-          </NavLink>
-          <NavLink className="home-link nav-row" to={`/report${placeQuery}`}>
-            <NavIcon kind="report" />
-            Report
-          </NavLink>
-          <NavLink className="home-link nav-row" to={`/alerts${placeQuery}`}>
-            <NavIcon kind="alert" />
-            {alertCount === null ? 'Alerts' : `Alerts ${alertCount}`}
-          </NavLink>
         </nav>
-        <button type="button" onClick={() => setConfirmLogout(true)}>
-          Log out
-        </button>
-        {confirmLogout ? (
-          <ConfirmBox
-            title="Are you sure you want to log out?"
-            confirmLabel="Yes"
-            onConfirm={() => void logout()}
-            onCancel={() => setConfirmLogout(false)}
-          />
-        ) : null}
-        <h2>Settings</h2>
-        <p className="side-label">Theme</p>
-        <div className="theme-switch">
-          <button
-            type="button"
-            className={theme === 'light' ? 'active' : 'button-quiet'}
-            onClick={() => chooseTheme('light')}
-          >
-            Light
-          </button>
-          <button
-            type="button"
-            className={theme === 'dark' ? 'active' : 'button-quiet'}
-            onClick={() => chooseTheme('dark')}
-          >
-            Dark
-          </button>
+        <NavLink className="ask-link" to="/ask">
+          <Icon name="ask" />
+          Ask ColdSense
+        </NavLink>
+        <div className="account">
+          <strong>{user?.name}</strong>
+          <span>
+            {user ? ROLE_LABEL[user.role] : ''}
+            {user?.companyName ? `, ${user.companyName}` : ''}
+          </span>
+          <div className="account-actions">
+            <button type="button" onClick={() => chooseTheme(theme === 'dark' ? 'light' : 'dark')}>
+              {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            </button>
+            <button type="button" onClick={() => setConfirmLogout(true)}>
+              Log out
+            </button>
+          </div>
         </div>
       </aside>
-      <div className="app-main">{children}</div>
+      <div id="content" className="content" tabIndex={-1}>
+        {children}
+      </div>
+      {confirmLogout ? (
+        <ConfirmBox
+          title="Log out of ColdSense?"
+          confirmLabel="Log out"
+          safe
+          onConfirm={() => void logout()}
+          onCancel={() => setConfirmLogout(false)}
+        />
+      ) : null}
     </div>
   )
 }
