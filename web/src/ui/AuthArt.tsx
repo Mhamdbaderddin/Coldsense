@@ -1,4 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
+import { Curtain } from './Curtain'
 
 const CRATES = [
   [40, 96, 92, 'a'], [140, 96, 92, 'b'], [250, 110, 60, 'c'], [322, 96, 92, 'a'],
@@ -33,11 +34,7 @@ export function AuthLayout({
           })}
           <path className="shelf" d="M24 160h406M24 296h406M24 446h406M24 70v440M430 70v440" />
         </svg>
-        <div className="curtain">
-          {Array.from({ length: 9 }, (_, index) => (
-            <i key={index} />
-          ))}
-        </div>
+        <Curtain />
         <p className="cold-line">Know before it spoils.</p>
       </div>
       <div className="auth-side">

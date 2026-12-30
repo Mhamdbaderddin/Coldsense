@@ -1181,28 +1181,7 @@ html[data-theme='dark'] .leaflet-popup-tip {
   border-right: 2px solid rgb(255 255 255 / 0.75);
   background: linear-gradient(90deg, rgb(255 255 255 / 0.5), rgb(190 220 248 / 0.42) 40%, rgb(150 192 236 / 0.5));
   transform-origin: top;
-}
-
-.curtain i:nth-child(4) {
-  transform: rotate(5deg);
-  animation: part-left 1.6s cubic-bezier(0.3, 1.4, 0.5, 1);
-}
-
-.curtain i:nth-child(5) {
-  transform: rotate(-7deg);
-  animation: part-right 1.6s cubic-bezier(0.3, 1.4, 0.5, 1);
-}
-
-@keyframes part-left {
-  from {
-    transform: rotate(0);
-  }
-}
-
-@keyframes part-right {
-  from {
-    transform: rotate(0);
-  }
+  will-change: transform;
 }
 
 .cold-line {
