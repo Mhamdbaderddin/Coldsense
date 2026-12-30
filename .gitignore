@@ -1,28 +1,20 @@
 node_modules/
 dist/
 dist-ssr/
-functions/lib/
 *.tsbuildinfo
 .vite/
 
-emulator-data/
 practice-data/
-practice-data-next/
-firebase-export-*/
-.firebase/
 
 .env
 .env.*
+!.env.example
 *.pem
 *.p12
-*firebase-adminsdk*.json
 serviceAccount*.json
 service-account*.json
 *-credentials.json
 
-firebase-debug.log
-firestore-debug.log
-ui-debug.log
 *.log
 
 .DS_Store

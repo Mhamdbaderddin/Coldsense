@@ -7,7 +7,6 @@ import {
   shelfLifeText,
   shelfMinutesLeft,
 } from './severity'
-import * as cloudRules from '../../../functions/src/severity'
 import type { Range } from '../food/catalog'
 
 const confirmed: Range = { tempMin: 0, tempMax: 5, humidityMin: 80, humidityMax: 95 }
@@ -22,44 +21,37 @@ describe('withinWindow', () => {
   })
 })
 
-const copies = [
-  ['website', { judgeReading, judgeFoods, shelfMinutesLeft }],
-  ['cloud', cloudRules],
-] as const
-
-describe('both rule copies', () => {
+describe('rule edges', () => {
   const now = Date.parse('2026-11-06T09:00:00Z')
 
-  for (const [name, rules] of copies) {
-    it(`${name} treats the saved edge as OK and the safe edge as Minor`, () => {
-      expect(rules.judgeReading({ temperature: 0, humidity: 80 }, confirmed, safe)).toBe('ok')
-      expect(rules.judgeReading({ temperature: 5, humidity: 95 }, confirmed, safe)).toBe('ok')
-      expect(rules.judgeReading({ temperature: 6, humidity: 87 }, confirmed, safe)).toBe('minor')
-      expect(rules.judgeReading({ temperature: 8, humidity: 87 }, confirmed, safe)).toBe('minor')
-      expect(rules.judgeReading({ temperature: 2, humidity: 70 }, confirmed, safe)).toBe('minor')
-      expect(rules.judgeReading({ temperature: 8.1, humidity: 87 }, confirmed, safe)).toBe('critical')
-      expect(rules.judgeReading({ temperature: 2, humidity: 69 }, confirmed, safe)).toBe('critical')
-    })
+  it('treats the saved edge as OK and the safe edge as Minor', () => {
+    expect(judgeReading({ temperature: 0, humidity: 80 }, confirmed, safe)).toBe('ok')
+    expect(judgeReading({ temperature: 5, humidity: 95 }, confirmed, safe)).toBe('ok')
+    expect(judgeReading({ temperature: 6, humidity: 87 }, confirmed, safe)).toBe('minor')
+    expect(judgeReading({ temperature: 8, humidity: 87 }, confirmed, safe)).toBe('minor')
+    expect(judgeReading({ temperature: 2, humidity: 70 }, confirmed, safe)).toBe('minor')
+    expect(judgeReading({ temperature: 8.1, humidity: 87 }, confirmed, safe)).toBe('critical')
+    expect(judgeReading({ temperature: 2, humidity: 69 }, confirmed, safe)).toBe('critical')
+  })
 
-    it(`${name} keeps the worse food`, () => {
-      const result = rules.judgeFoods({ temperature: 7, humidity: 87 }, [
-        { foodKey: 'dairy', foodName: 'Dairy', confirmed, safe },
-        {
-          foodKey: 'chicken',
-          foodName: 'Chicken',
-          confirmed: { tempMin: 2, tempMax: 4, humidityMin: 75, humidityMax: 90 },
-          safe: { tempMin: 0, tempMax: 6, humidityMin: 60, humidityMax: 95 },
-        },
-      ])
-      expect(result.severity).toBe('critical')
-      expect(result.food?.foodKey).toBe('chicken')
-    })
+  it('keeps the worse food', () => {
+    const result = judgeFoods({ temperature: 7, humidity: 87 }, [
+      { foodKey: 'dairy', foodName: 'Dairy', confirmed, safe },
+      {
+        foodKey: 'chicken',
+        foodName: 'Chicken',
+        confirmed: { tempMin: 2, tempMax: 4, humidityMin: 75, humidityMax: 90 },
+        safe: { tempMin: 0, tempMax: 6, humidityMin: 60, humidityMax: 95 },
+      },
+    ])
+    expect(result.severity).toBe('critical')
+    expect(result.food?.foodKey).toBe('chicken')
+  })
 
-    it(`${name} starts the shelf clock at the alert`, () => {
-      expect(rules.shelfMinutesLeft({ foodKey: 'dairy', alertAt: now, now })).toBe(120)
-      expect(rules.shelfMinutesLeft({ foodKey: 'dairy', alertAt: now - 30 * 60 * 1000, now })).toBe(90)
-    })
-  }
+  it('starts the shelf clock at the alert', () => {
+    expect(shelfMinutesLeft({ foodKey: 'dairy', alertAt: now, now })).toBe(120)
+    expect(shelfMinutesLeft({ foodKey: 'dairy', alertAt: now - 30 * 60 * 1000, now })).toBe(90)
+  })
 })
 
 describe('judgeReading', () => {

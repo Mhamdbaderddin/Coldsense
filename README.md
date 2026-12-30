@@ -1,81 +1,84 @@
 # ColdSense
 
-Web dashboard for ColdSense, built with React and Firebase.
+Web dashboard for ColdSense, built with React and Supabase. It watches the temperature, humidity, and light around stored food, and shows an alert when a place leaves its safe range.
 
-The mobile app and hardware are o wned by the rest of the team. This folder is the website (`web/`) and the small cloud service that creates staff and drivers (`functions/`). The real sensor is added later. Until then, Practice sensor writes the same kind of reading the device will send.
+This repository holds the website (`web/`). The database, the access rules, the server functions, the mobile app, and the ESP32 firmware are in the team repository, [ColdSense_prj](https://github.com/jorgebigbosshero/ColdSense_prj). All of them use the same Supabase project.
 
-## Run the web app
+## Run the website
 
-Two programs must be running. The first is the practice database. The second is the website.
+You need Node.js 22 or newer and a Supabase project set up from `supabase/README.md` in ColdSense_prj.
+
+Copy `web/.env.example` to `web/.env.local` and fill in the two values from Supabase, under Settings, API:
+
+```text
+VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-key
+```
+
+Use the anon key only. The `service_role` key skips every access rule, so it must never be in the website.
+
+Then:
 
 ```text
 cd web
 npm.cmd install
-npm.cmd run emulators
-```
-
-Leave that window open. In a second window:
-
-```text
-cd web
 npm.cmd run dev
 ```
 
 Open http://localhost:5173
 
-The practice database also has a page at http://localhost:4000 where you can see saved accounts.
+| Command | What it does |
+|---|---|
+| `npm.cmd run dev` | Runs the website on this computer |
+| `npm.cmd test` | Runs the tests |
+| `npm.cmd run lint` | Checks the code style |
+| `npm.cmd run build` | Checks the types and builds the site into `web/dist` |
 
-The owner adds locations, food, and people. A saved food can be removed from a place. Warehouse staff and drivers log in on the same page and only see their places. Ali sees the truck. Sam sees the warehouse. Practice sensor can send a normal, slightly warm, too-hot, or too-dry reading. It shows OK, Minor, Critical, or No food before the reading is saved. A reading inside the saved range stays quiet. A reading a little outside it, but inside the food's safe limit, is Minor. A reading past the safe limit is Critical. The safe limit is shown on Food, Chart, and Practice sensor. Food also shows the latest result for that place and why. Home shows a short count, then the latest reading for each place, including the food quantity, light, whether it came from Practice sensor or a real sensor, and why that reading is OK, Minor, or Critical. You can focus Home on one place. Chart, Report, and Practice sensor then open on that same place, and Back returns to it. Recent readings use the same reason. Then who is assigned, then the older alerts. Sensor, Chart, and Report on a place open that place already selected. The map loads only when that page is opened. Its popup says why the latest reading looks that way, whether it came from Practice sensor or a real sensor, and it can open the same chart. Chart draws temperature, humidity, and light, and says whether those readings came from Practice sensor or the real sensor. Green, orange, and red dots match the saved range and the safe limit. Light does not create an alert. The map dot is green, orange, or red from that latest reading, and blue when a place has no reading yet. Locations lists the latest result for each place and who is assigned there. On Team, each person shows how their place is doing. Move changes those places without creating a new account. Adding, moving, and removing a person are done by the website. It does not load cloud code for those actions. Move only changes the places on that person's document. Remove deletes the person document. Remove takes a staff member or driver off the team. The owner account cannot be removed. Report can show one place or one result, says why each reading is OK, Minor, or Critical, and the CSV download follows that choice.
+## Who sees what
 
-A copy of the practice company is kept in `practice-data`. The next time the practice database starts, it loads that copy. Leave the current database window open while you are working. Putting the site on the public internet waits until there is a real Firebase project.
+- **Owner:** adds places, food, and people, and sees the whole company.
+- **Warehouse staff and drivers:** log in on the same page and see only the places they were given. A driver has one truck.
 
-Home links to Alerts and shows how many there are. Each alert says what to check and how much time a simple rule still allows. That time is a rule, not a lab measurement. The website saves the reading. The practice database then writes the alert, and it skips a repeat while the same problem is still open. Chart and Report can show all readings, the last 24 hours, the last 7 days, or a from/to range. The CSV uses that same range. Practice sensor can send the place position, or a short move, and the map follows the saved position. Food types live in the database. The first visit adds dairy, chicken, and vegetables. The owner can add another type. A saved range still has to stay inside that type's safe limit.
+## Pages
 
-## Reading fields
+- **Home:** the latest reading for each place, why it is OK, Minor, or Critical, and recent alerts.
+- **Locations, Map, and Track:** the places, and where they are. A dot is green, orange, or red from the latest reading, and blue when there is none.
+- **Food:** what is stored at a place and the range it should stay in.
+- **Alerts:** what went wrong, what to check, and how much time is left.
+- **Chart and Report:** past readings by place and date. Report downloads a CSV with the same choices.
+- **Team:** adds, moves, and removes people. Owner only.
+- **Practice sensor:** sends a test reading without the hardware. Owner only.
 
-A sensor reading uses these fields:
+## How a reading is judged
 
-- `companyId`
-- `locationId`
-- `temperature`
-- `humidity`
-- `light`
-- `latitude` and `longitude`, when the device knows them
-- `outcome`: `ok`, `minor`, `critical`, or `no-food`
-- `source`: `practice` from this website, or `device` from a sensor
-- `createdAt`
+- **OK:** inside the saved range.
+- **Minor:** outside the saved range, but inside the food's safe limit.
+- **Critical:** past the safe limit.
+- **No food:** nothing is stored at that place.
 
-The website only writes `source: practice`. A real device calls `ingestDeviceReading` with a device secret, not a user login. That secret is `COLDSENSE_DEVICE_SECRET` in the cloud function environment. The website never sees it. On this practice database, before that secret is set, the practice value is `practice-device`.
+When a place holds more than one food, the worst result wins. Light is saved, but this website does not judge it.
 
-Units are `°C` for temperature, `%` for humidity, and light as the sensor saved it. `createdAt` is the server time. Send a normal reading every 30 to 60 seconds. Send an out-of-range reading right away.
+## Readings
 
-```json
-{
-  "secret": "practice-device",
-  "companyId": "fresh-market",
-  "locationId": "the-place-id",
-  "temperature": 4.2,
-  "humidity": 88,
-  "light": 20,
-  "latitude": 34.4361,
-  "longitude": 35.8497
-}
-```
+A sensor signs in with its own device login and calls the database function `device_ingest`. Practice sensor does the same, so a practice reading takes the same path as a real one. These are the fields the website sends:
 
-The proposal slides differ in four places: the owner is the admin, quantity and light do not raise alerts, one device lives on the place, and an alert can be closed. `DECISIONS.md` has the short reason for each choice.
+| Field | Meaning |
+|---|---|
+| `temperature` | °C |
+| `humidity` | % |
+| `light_lux` | Light, in lux |
+| `alarm_level` | 0 is OK, 1 is Minor, 2 is Critical |
+| `recorded_at` | When it was measured |
+| `lat`, `lng` | Position, when it is known |
 
-A second practice company is optional. With the practice database already running, from `web` run:
+A real device also sends its battery level. The website uses that to tell a real reading from a practice one.
 
-```text
-node scripts/seed-demo.mjs
-```
+## Put it online
 
-That adds Demo Cold Store. It does not delete Fresh Market, Ali, Sam, or the dairy record. Sign in as `demo-owner@coldsense.test` with the same password as the other practice accounts.
+`.github/workflows/deploy-web.yml` publishes the site to GitHub Pages on each push to `main`. It needs:
 
-If PowerShell blocks `npm`, use `npm.cmd` as above, or:
+1. The repository secrets `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+2. Settings, Pages, Source set to GitHub Actions.
+3. The site's address in Supabase, under Authentication, URL Configuration. Password reset emails need it.
 
-```text
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-```
-
-The Firestore emulator needs Java 21 or newer installed on the computer.
+`DECISIONS.md` has the short reason for each design choice.

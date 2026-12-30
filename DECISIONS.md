@@ -1,43 +1,51 @@
 # Decisions
 
-These are the short reasons behind the current website.
+These are the short reasons behind the current website. The database, access rules, and server functions named here are in `supabase/` in [ColdSense_prj](https://github.com/jorgebigbosshero/ColdSense_prj).
 
-## companyId on every record
+## Supabase as the backend
 
-Every place, food record, reading, alert, and person carries `companyId`. A query has to match the signed-in person's company. That is what stops one market from reading another market's trucks.
+The website began on Firebase and moved to Supabase. The website, the mobile app, and the sensor now share one database and one set of access rules. The data is also relational: a company has places, a place has devices and food, and a device has readings and alerts. Supabase runs PostgreSQL, so those links are real foreign keys.
+
+## The database decides who sees what
+
+The website talks to the database directly, so hiding a button is not security. Row Level Security is on for the tables, and the database checks each row against the signed-in person. The website filters as well, but only to keep the screens tidy.
 
 ## Rule-based severity
 
-The website does not guess. Inside the saved range is OK. Outside the saved range and still inside the safe limit is Minor. Past the safe limit is Critical. The worse food at that place wins. Light and quantity are saved and do not raise alerts.
+The website does not guess. Inside the saved range is OK. Outside the saved range and still inside the safe limit is Minor. Past the safe limit is Critical. The worst food at that place wins.
 
-## The saved range stands in for AI
+## The saved range and the safe limit are separate
 
-The owner types the range the food should stay in. That range is the stand-in until a real model exists. The safe limit still comes from the food type, so a typed range cannot sit outside it.
-
-## Firebase instead of a custom server
-
-Auth, the database, and the rules live in Firebase. The practice copy runs on this computer. A custom server would mean another machine to secure and keep running before December.
+The owner chooses the range the food should stay in. The safe limit comes from the food type. A saved range cannot go outside the safe limit, so a typing mistake cannot make unsafe food look fine.
 
 ## The owner is the admin
 
 There is no separate admin role. The person who creates the company can add places, food, and staff. Staff and drivers only see the places they were given.
 
-## Alerts can be closed
+## Practice sensor uses the real path
 
-An alert starts as `new`. The owner can set it to `closed`, and nothing else on that alert can change. Closing it lets the next real problem create one new alert. Repeats stay quiet while a `new` alert of the same severity is still open.
+Practice sensor signs in as the place's device and calls the same function as the ESP32. A demo without hardware therefore still tests the login, the saving, and the alert.
 
 ## Defense answers
 
-**How does a reading become an alert?** The website saves the reading. The practice database then judges it against the food at that place. OK does not write an alert. Minor or Critical writes one alert, unless the same severity is already open for that place.
+**How does a reading become an alert?** The sender compares the reading with the range and sends a level: 0, 1, or 2. For a practice reading, the sender is the website. Saving the reading starts a database trigger, `process_reading`. Level 0 creates no alert. Level 1 creates a Minor alert and level 2 a Critical one. The website never writes to the alerts table.
 
-**How is a driver kept out of another truck?** The driver record lists truck ids. The database rules allow a read only when the place id is in that list and the company matches.
+**Why does the device judge the reading, and not the database?** The device has to sound its own alarm even when the internet is down. The cost is that the database trusts the level it receives. Only a signed-in device can send one, and only for itself.
 
-**Why does creating staff not sign the owner out?** The team form opens a second, temporary Firebase app that keeps its login in memory only. That app creates the new person's email and password. The owner's own session then writes the person document (`users/{new id}`). Finally the temporary app signs out and is deleted, so the owner's login is never replaced. If the document cannot be written, the code deletes the new login so no half-made account is left.
+**Why don't repeated readings fill the alert list?** The database remembers one open problem of each kind for each device. More bad readings update that alert. If Minor becomes Critical, the same alert is raised.
 
-**What does Remove do?** Remove deletes the person's document from the browser. A trigger (`onTeamMemberDeleted`) then deletes their login, but only while the functions emulator is running. If it isn't running, the login stays and that email can't be reused.
+**How does an alert close?** The next normal reading from that device marks it resolved, and the website shows it as Closed. This website has no button to close one by hand.
 
-**What about that login on a real project?** The free Spark plan cannot deploy Cloud Functions. Firebase's pricing page, updated 18 November 2026, says you cannot deploy a new or existing function on Spark. `onTeamMemberDeleted` therefore does not run on a real free project. Removed people keep their logins, and those emails stay locked. The choices are: keep the demo on this computer, where the emulator runs the trigger; deploy that trigger on the Blaze plan, which asks for a billing account and then includes a no-cost monthly allowance before any charge; or delete the leftover login by hand in the Firebase console. This website stays as it is.
+**How is a driver kept out of another truck?** `location_assignments` lists the places each person was given. The rules in `003_rls.sql` return a place, and its devices, readings, and alerts, only when it is on that list. A driver who changes the website's code still gets nothing back for another truck.
 
-**What does companyId protect?** It is the wall between companies. Staff and drivers also need their place id, so they cannot read a place in their own company that they were not given.
+**What keeps two companies apart?** Every place and device has an `owner_id`. The rules compare it with the signed-in person, so one owner cannot read another's rows.
 
-**What will the real AI do later?** It will suggest the saved range. The safe limit and the Minor or Critical rule stay. Until that call exists, the owner types the range by hand. That call needs a paid Firebase plan, so it waits.
+**The Supabase key is visible in the browser. Is that a problem?** No. The anon key only says which project to talk to. What a person can read depends on their login and the access rules. The `service_role` key does skip the rules, and it stays on the server.
+
+**Can a driver make themselves an owner?** No. The database lets people change their name, company, and phone, but not `role` or `owner_id`.
+
+**Why does creating staff not sign the owner out?** The website asks a server function, `manage-account`, to create the login. The function checks that the caller is an owner and creates the account on the server, so the owner's own session is never touched.
+
+**What does Remove do?** The same function checks that the person belongs to that owner, then deletes their login. They cannot sign in again.
+
+**Where is the AI?** Not in this website, where the owner types the range. The shared backend has a function, `negotiate-range`, that suggests one. The safe limit still applies to a suggested range.
